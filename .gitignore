@@ -1,0 +1,11 @@
+.DS_Store
+/build/
+/android/.gradle/
+/android/.idea/
+/android/build/
+/android/local.properties
+/android/app/.cxx/
+/android/app/build/
+/android/**/*.jks
+/android/**/*.keystore
+__pycache__/

@@ -1,0 +1,96 @@
+#pragma once
+
+#include "hud.hpp"
+#include "math.hpp"
+
+#include <android/asset_manager.h>
+
+namespace questxhr::xr {
+
+inline constexpr size_t eyeCount = 2;
+
+struct Camera {
+    std::array<XrView, eyeCount> eyes;
+    XrPosef head;
+    Vec3 origin;
+    float originYaw;
+};
+
+class Renderer {
+public:
+    Renderer() = default;
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+    ~Renderer();
+
+    void createDevice(XrInstance instance, XrSystemId system);
+    XrGraphicsBindingVulkan2KHR binding() const;
+    void createTargets(AAssetManager* assets, std::span<const XrSwapchainImageVulkan2KHR> images,
+                       VkFormat colorFormat, VkExtent2D extent);
+    void upload(Mesh&& world, Mesh&& cockpit);
+    void render(uint32_t image, const Camera& camera, const Scene& scene);
+    void destroyTargets() noexcept;
+
+private:
+    struct Buffer {
+        VkBuffer handle{};
+        VkDeviceMemory memory{};
+        void* mapped{};
+    };
+    struct DrawMesh {
+        Buffer buffer;
+        VkDeviceSize indexOffset{};
+        uint32_t indexCount{};
+    };
+    struct Frame {
+        Buffer uniforms, hud;
+        VkDescriptorSet descriptor{};
+        VkCommandBuffer command{};
+        VkFence finished{};
+    };
+    struct Target {
+        VkImageView color{};
+        VkFramebuffer framebuffer{};
+    };
+
+    void makeFrames();
+    void makePass(VkFormat colorFormat);
+    void makeDepth();
+    VkImageView makeView(VkImage image, VkFormat format, VkImageAspectFlags aspect);
+    VkPipeline makePipeline(AAssetManager* assets, const char* name, bool vertexInput,
+                            bool depthWrite, bool sky, bool blend);
+    void freeBuffer(Buffer& buffer) noexcept;
+    void makeBuffer(Buffer& buffer, VkDeviceSize bytes, VkBufferUsageFlags usage,
+                    VkMemoryPropertyFlags properties);
+    void uploadMesh(DrawMesh& target, const Mesh& mesh);
+    void bindMesh(VkCommandBuffer command, const DrawMesh& mesh) const;
+    uint32_t memoryType(uint32_t allowed, VkMemoryPropertyFlags properties) const;
+
+    VkInstance instance_{};
+    VkPhysicalDevice physical_{};
+    VkDevice device_{};
+    VkQueue queue_{};
+    uint32_t queueFamily_{};
+    VkPhysicalDeviceMemoryProperties memory_{};
+
+    VkCommandPool commands_{};
+    VkRenderPass pass_{};
+    VkImage depth_{};
+    VkImageView depthView_{};
+    VkDeviceMemory depthMemory_{};
+    VkFormat depthFormat_{};
+    VkExtent2D extent_{};
+    bool encodeSrgb_{};
+    VkPipelineLayout layout_{};
+    VkDescriptorSetLayout descriptors_{};
+    VkDescriptorPool descriptorPool_{};
+    VkPipeline coursePipeline_{}, skyPipeline_{}, hudPipeline_{};
+    std::array<Frame, 3> frames_{};
+    std::vector<Target> targets_;
+    std::vector<Chunk> chunks_;
+    DrawMesh world_, cockpit_;
+    std::vector<Vertex> hudVertices_;
+    size_t cursor_{};
+};
+
+}  // namespace questxhr::xr

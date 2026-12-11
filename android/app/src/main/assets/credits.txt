@@ -1,0 +1,16 @@
+Marien-Cross native course
+
+Adapted from mariencross-spiel.html in the Marien-Cross project.
+Course based on CX Marienberg by David | gravelmania
+https://www.strava.com/routes/3547344007598780032
+
+Terrain model (DGM1) and mapped detail (DOP20) © GeoBasis-DE/LGB
+Data licence Germany – attribution – version 2.0
+https://www.govdata.de/dl-de/by-2-0
+https://geobasis-bb.de/lgb/de/geodaten/3d-produkte/gelaendemodell/
+https://geobasis-bb.de/lgb/de/geodaten/luftbilder/luftbilder-aktuell/
+Data changed. The native package adapts the source terrain and scenery into a mesh.
+
+Paths © OpenStreetMap contributors
+Open Database License (ODbL)
+https://www.openstreetmap.org/copyright

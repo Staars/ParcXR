@@ -1,0 +1,5 @@
+add_library(questxhr_game STATIC course.cpp mariencross.cpp ride.cpp)
+target_compile_features(questxhr_game PUBLIC cxx_std_20)
+set_target_properties(questxhr_game PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+target_include_directories(questxhr_game PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(questxhr_game PRIVATE -Wall -Wextra -Wpedantic "$<$<CONFIG:Debug>:-O2>")
