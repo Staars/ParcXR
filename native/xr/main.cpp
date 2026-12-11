@@ -1,5 +1,6 @@
 #include "actions.hpp"
 #include "assets.hpp"
+#include "recenter.hpp"
 #include "renderer.hpp"
 
 #include <android/log.h>
@@ -8,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
-#include <optional>
 #include <string_view>
 
 namespace questxhr::xr {
@@ -93,8 +93,8 @@ private:
     bool touchPlus_{}, userPresence_{}, present_{true};
     bool running_{}, visible_{}, focused_{};
     XrTime lastFrame_{};
-    std::vector<XrTime> recenterTimes_;
-    std::optional<Vec3> origin_;
+    Recenter recenter_;
+    Vec3 origin_{};
     float originYaw_{};
     uint32_t savedRecord_{};
     std::string recordPath_;
@@ -276,7 +276,7 @@ bool XrApp::events() {
         case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING: {
             const auto& update = reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event);
             if (update.session == session_ && update.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
-                recenterTimes_.push_back(update.changeTime);
+                recenter_.schedule(update.changeTime);
             }
             break;
         }
@@ -333,17 +333,14 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
         }
     }
 
-    const bool spaceChanged = std::erase_if(recenterTimes_, [&](XrTime time) {
-        return frame.predictedDisplayTime >= time;
-    }) > 0;
-    if (!origin_ || input.recenter || spaceChanged) {
+    if (recenter_.update(frame.predictedDisplayTime, input.recenter)) {
         const auto& p = head.pose.position;
         origin_ = Vec3{p.x, p.y, p.z};
         const auto orientation = poseMatrix(head.pose);
         originYaw_ = std::atan2(orientation[2][0], orientation[2][2]);
     }
     camera.head = head.pose;
-    camera.origin = *origin_;
+    camera.origin = origin_;
     camera.originYaw = originYaw_;
     if (canPlay) {
         const double seconds = lastFrame_ > 0 ? (frame.predictedDisplayTime - lastFrame_) * 1e-9 : 0.0;
