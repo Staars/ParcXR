@@ -15,9 +15,9 @@ namespace {
 
 struct FrameUniforms {
     std::array<Matrix, eyeCount> world, hud, sky;
-    std::array<float, 4> tape, pull, outputSettings;
+    std::array<float, 4> tape, pull;
 };
-static_assert(sizeof(FrameUniforms) == 432);
+static_assert(sizeof(FrameUniforms) == 416);
 
 constexpr VkMemoryPropertyFlags coherent =
     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -340,7 +340,6 @@ VkPipeline Renderer::makePipeline(AAssetManager* assets, const char* name, bool 
 void Renderer::createTargets(AAssetManager* assets, std::span<const XrSwapchainImageVulkan2KHR> images,
                              VkFormat colorFormat, VkExtent2D extent) {
     extent_ = extent;
-    encodeSrgb_ = colorFormat == VK_FORMAT_R8G8B8A8_UNORM || colorFormat == VK_FORMAT_B8G8R8A8_UNORM;
     makeFrames();
     makeDepth();
     makePass(colorFormat);
@@ -441,7 +440,6 @@ void Renderer::render(uint32_t image, const Camera& camera, const Scene& scene) 
     }
     uniforms.tape = {scene.tapePoint.x, scene.tapePoint.y, scene.tapePoint.z, scene.tapeTorn};
     uniforms.pull = {scene.tapePull.x, scene.tapePull.y, scene.tapePull.z, 0};
-    uniforms.outputSettings[0] = static_cast<float>(encodeSrgb_);
     std::memcpy(frame.uniforms.mapped, &uniforms, sizeof(uniforms));
     buildHud(scene.hud, hudVertices_);
     if (hudVertices_.size() > hudCapacity) throw std::runtime_error("HUD vertex limit exceeded");

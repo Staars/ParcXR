@@ -30,6 +30,8 @@ std::vector<T> enumerate(XrInstance instance, const char* what, Call call, const
 
 struct AndroidState { bool resumed{}; };
 
+enum class RenderResult { skipped, submitted, sessionLost };
+
 void onCommand(android_app* app, int32_t command) {
     auto& state = *static_cast<AndroidState*>(app->userData);
     switch (command) {
@@ -66,14 +68,14 @@ public:
     void initialize();
     bool events();
     bool running() const { return running_; }
-    void frame(bool resumed);
+    bool frame(bool resumed);
 
 private:
     void instance();
     void setupSwapchain();
     XrSpace createSpace(XrReferenceSpaceType kind) const;
-    bool render(const XrFrameState& frame, bool canPlay,
-                std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews);
+    RenderResult render(const XrFrameState& frame, bool canPlay,
+                        std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews);
     void pause();
     uint32_t readRecord();
     void saveRecord();
@@ -91,7 +93,7 @@ private:
     bool touchPlus_{}, userPresence_{}, present_{true};
     bool running_{}, visible_{}, focused_{};
     XrTime lastFrame_{};
-    std::optional<XrTime> recenterAt_;
+    std::vector<XrTime> recenterTimes_;
     std::optional<Vec3> origin_;
     float originYaw_{};
     uint32_t savedRecord_{};
@@ -202,6 +204,7 @@ void XrApp::setupSwapchain() {
             return xrEnumerateSwapchainFormats(session_, capacity, count, data);
         });
     VkFormat format = VK_FORMAT_UNDEFINED;
+    // Shaders output linear color. Vulkan encodes sRGB attachments, while UNORM stays linear.
     for (const auto candidate : {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_SRGB,
                                  VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM}) {
         if (std::ranges::find(formats, candidate) != formats.end()) {
@@ -273,7 +276,7 @@ bool XrApp::events() {
         case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING: {
             const auto& update = reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event);
             if (update.session == session_ && update.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
-                recenterAt_ = update.changeTime;
+                recenterTimes_.push_back(update.changeTime);
             }
             break;
         }
@@ -294,8 +297,8 @@ bool XrApp::events() {
     }
 }
 
-bool XrApp::render(const XrFrameState& frame, bool canPlay,
-                   std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews) {
+RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
+                          std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews) {
     const XrViewLocateInfo locate{
         .type = XR_TYPE_VIEW_LOCATE_INFO, .viewConfigurationType = stereo,
         .displayTime = frame.predictedDisplayTime, .space = local_,
@@ -304,25 +307,40 @@ bool XrApp::render(const XrFrameState& frame, bool canPlay,
     for (auto& view : camera.eyes) view.type = XR_TYPE_VIEW;
     uint32_t count = 0;
     XrViewState viewState{.type = XR_TYPE_VIEW_STATE};
-    checkXr(instance_, xrLocateViews(session_, &locate, &viewState, eyeCount, &count, camera.eyes.data()),
-            "xrLocateViews");
+    const auto located = xrLocateViews(session_, &locate, &viewState, eyeCount, &count, camera.eyes.data());
+    checkXr(instance_, located, "xrLocateViews");
+    if (located == XR_SESSION_LOSS_PENDING) return RenderResult::sessionLost;
     XrSpaceLocation head{.type = XR_TYPE_SPACE_LOCATION};
-    checkXr(instance_, xrLocateSpace(head_, local_, frame.predictedDisplayTime, &head), "xrLocateSpace (head)");
+    const auto headLocated = xrLocateSpace(head_, local_, frame.predictedDisplayTime, &head);
+    checkXr(instance_, headLocated, "xrLocateSpace (head)");
+    if (headLocated == XR_SESSION_LOSS_PENDING) return RenderResult::sessionLost;
     constexpr auto validView = XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT;
     constexpr auto validHead = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
     if (count != eyeCount || (viewState.viewStateFlags & validView) != validView ||
         (head.locationFlags & validHead) != validHead) {
         pause();
-        return false;
+        return RenderResult::skipped;
     }
 
-    const auto input = canPlay ? actions_.poll(instance_, session_) : Input{};
-    if (!origin_ || input.recenter || (recenterAt_ && frame.predictedDisplayTime >= *recenterAt_)) {
+    Input input{};
+    if (canPlay) {
+        const auto sampled = actions_.poll(instance_, session_, input);
+        if (sampled == XR_SESSION_LOSS_PENDING) return RenderResult::sessionLost;
+        // Focus may change between polling session events and syncing actions.
+        if (sampled == XR_SESSION_NOT_FOCUSED) {
+            canPlay = false;
+            pause();
+        }
+    }
+
+    const bool spaceChanged = std::erase_if(recenterTimes_, [&](XrTime time) {
+        return frame.predictedDisplayTime >= time;
+    }) > 0;
+    if (!origin_ || input.recenter || spaceChanged) {
         const auto& p = head.pose.position;
         origin_ = Vec3{p.x, p.y, p.z};
         const auto orientation = poseMatrix(head.pose);
         originYaw_ = std::atan2(orientation[2][0], orientation[2][2]);
-        recenterAt_.reset();
     }
     camera.head = head.pose;
     camera.origin = *origin_;
@@ -347,7 +365,7 @@ bool XrApp::render(const XrFrameState& frame, bool canPlay,
     checkXr(instance_, waited, "xrWaitSwapchainImage");
     if (acquired == XR_SESSION_LOSS_PENDING || waited == XR_SESSION_LOSS_PENDING) {
         xrReleaseSwapchainImage(swapchain_, &release);
-        return false;
+        return RenderResult::sessionLost;
     }
     try {
         graphics_.render(image, camera, game_->scene());
@@ -357,7 +375,7 @@ bool XrApp::render(const XrFrameState& frame, bool canPlay,
     }
     const auto released = xrReleaseSwapchainImage(swapchain_, &release);
     checkXr(instance_, released, "xrReleaseSwapchainImage");
-    if (released == XR_SESSION_LOSS_PENDING) return false;
+    if (released == XR_SESSION_LOSS_PENDING) return RenderResult::sessionLost;
     for (uint32_t i = 0; i < eyeCount; ++i) {
         projectionViews[i] = {
             .type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW,
@@ -366,10 +384,10 @@ bool XrApp::render(const XrFrameState& frame, bool canPlay,
                 static_cast<int32_t>(extent_.width), static_cast<int32_t>(extent_.height)}}, .imageArrayIndex = i},
         };
     }
-    return true;
+    return RenderResult::submitted;
 }
 
-void XrApp::frame(bool resumed) {
+bool XrApp::frame(bool resumed) {
     const bool canPlay = resumed && focused_ && present_;
     if (!canPlay) pause();
     const XrFrameWaitInfo wait{.type = XR_TYPE_FRAME_WAIT_INFO};
@@ -389,9 +407,13 @@ void XrApp::frame(bool resumed) {
     XrFrameEndInfo end{
         .type = XR_TYPE_FRAME_END_INFO, .displayTime = timing.predictedDisplayTime, .environmentBlendMode = opaque,
     };
+    auto rendered = RenderResult::skipped;
     try {
         if (waited != XR_SESSION_LOSS_PENDING && begun != XR_SESSION_LOSS_PENDING &&
-            resumed && visible_ && present_ && timing.shouldRender && render(timing, canPlay, views)) {
+            resumed && visible_ && present_ && timing.shouldRender) {
+            rendered = render(timing, canPlay, views);
+        }
+        if (rendered == RenderResult::submitted) {
             end.layerCount = 1;
             end.layers = &layer;
         } else {
@@ -401,7 +423,10 @@ void XrApp::frame(bool resumed) {
         xrEndFrame(session_, &end);
         throw;
     }
-    checkXr(instance_, xrEndFrame(session_, &end), "xrEndFrame");
+    const auto ended = xrEndFrame(session_, &end);
+    checkXr(instance_, ended, "xrEndFrame");
+    return waited != XR_SESSION_LOSS_PENDING && begun != XR_SESSION_LOSS_PENDING &&
+           rendered != RenderResult::sessionLost && ended != XR_SESSION_LOSS_PENDING;
 }
 
 uint32_t XrApp::readRecord() {
@@ -450,7 +475,7 @@ extern "C" void android_main(android_app* app) {
             while (!app->destroyRequested) {
                 pollAndroid(app, xr.running() ? 0 : 50);
                 if (app->destroyRequested || !xr.events()) break;
-                if (xr.running()) xr.frame(state.resumed && app->window);
+                if (xr.running() && !xr.frame(state.resumed && app->window)) break;
             }
         }
     } catch (const std::exception& error) {

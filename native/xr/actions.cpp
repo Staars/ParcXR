@@ -66,49 +66,54 @@ void Actions::destroy() noexcept {
     set_ = XR_NULL_HANDLE;
 }
 
-Input Actions::poll(XrInstance instance, XrSession session) {
+XrResult Actions::poll(XrInstance instance, XrSession session, Input& input) {
     const XrActiveActionSet active{.actionSet = set_};
     const XrActionsSyncInfo sync{
         .type = XR_TYPE_ACTIONS_SYNC_INFO, .countActiveActionSets = 1, .activeActionSets = &active,
     };
-    const auto synced = xrSyncActions(session, &sync);
-    checkXr(instance, synced, "xrSyncActions");
-    if (synced != XR_SUCCESS) {
+    auto result = xrSyncActions(session, &sync);
+    checkXr(instance, result, "xrSyncActions");
+    if (result != XR_SUCCESS) {
         disarm();
-        return {};
+        return result;
     }
 
-    const auto get = [&](Action action) {
-        return XrActionStateGetInfo{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = actions_[action]};
+    const auto get = [&](Action action, auto call, auto state, const char* operation) {
+        if (result == XR_SUCCESS) {
+            const XrActionStateGetInfo info{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = actions_[action]};
+            result = call(session, &info, &state);
+            checkXr(instance, result, operation);
+        }
+        return state;
     };
     const auto analog = [&](Action action) {
-        const auto info = get(action);
-        XrActionStateFloat state{.type = XR_TYPE_ACTION_STATE_FLOAT};
-        checkXr(instance, xrGetActionStateFloat(session, &info, &state), "xrGetActionStateFloat");
-        return state.isActive ? state.currentState : 0.f;
+        const auto state = get(action, xrGetActionStateFloat,
+                               XrActionStateFloat{.type = XR_TYPE_ACTION_STATE_FLOAT}, "xrGetActionStateFloat");
+        return result == XR_SUCCESS && state.isActive ? state.currentState : 0.f;
     };
     const auto button = [&](Action action, bool edge = true) {
-        const auto info = get(action);
-        XrActionStateBoolean state{.type = XR_TYPE_ACTION_STATE_BOOLEAN};
-        checkXr(instance, xrGetActionStateBoolean(session, &info, &state), "xrGetActionStateBoolean");
-        if (!state.isActive) {
+        const auto state = get(action, xrGetActionStateBoolean,
+                               XrActionStateBoolean{.type = XR_TYPE_ACTION_STATE_BOOLEAN}, "xrGetActionStateBoolean");
+        if (result != XR_SUCCESS || !state.isActive) {
             armed_[action] = false;
             return false;
         }
         if (!state.currentState) armed_[action] = true;
         return armed_[action] && state.currentState && (!edge || state.changedSinceLastSync);
     };
-    const auto steerInfo = get(steer);
-    XrActionStateVector2f stick{.type = XR_TYPE_ACTION_STATE_VECTOR2F};
-    checkXr(instance, xrGetActionStateVector2f(session, &steerInfo, &stick), "xrGetActionStateVector2f");
+    const auto stick = get(steer, xrGetActionStateVector2f,
+                           XrActionStateVector2f{.type = XR_TYPE_ACTION_STATE_VECTOR2F}, "xrGetActionStateVector2f");
     constexpr float deadZone = .15f;
-    const float x = stick.isActive ? stick.currentState.x : 0;
+    const float x = result == XR_SUCCESS && stick.isActive ? stick.currentState.x : 0;
     const float direction = std::abs(x) > deadZone ? (x - std::copysign(deadZone, x)) / (1 - deadZone) : 0;
-    return {
+    const Input sampled{
         .steer = direction, .pedal = analog(pedal), .brake = analog(brake),
         .run = button(run, false), .hop = button(hop), .menu = button(menu),
         .changeTyres = button(tyres), .changeCourse = button(course), .recenter = button(recenter),
     };
+    if (result == XR_SUCCESS) input = sampled;
+    else disarm();
+    return result;
 }
 
 }  // namespace questxhr::xr

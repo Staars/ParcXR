@@ -8,7 +8,6 @@ layout(set = 0, binding = 0) uniform Frame {
     mat4 sky[2];
     vec4 tape;
     vec4 pull;
-    vec4 outputSettings;
 } frame;
 
 void main() {

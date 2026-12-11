@@ -11,7 +11,7 @@ class Actions {
 public:
     void initialize(XrInstance instance, XrSession session, bool touchPlus);
     void destroy() noexcept;
-    Input poll(XrInstance instance, XrSession session);
+    XrResult poll(XrInstance instance, XrSession session, Input& input);
     void disarm() { armed_.fill(false); }
 
 private:

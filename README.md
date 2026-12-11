@@ -62,7 +62,7 @@ With the test headset in developer mode and USB debugging authorized, install an
 3. Finish the west practice and a full lap. Relaunch the app and confirm that the full-lap best time persists.
 4. Record the headset OS version, refresh rate, frame times, and missed frames during a ride before tuning render performance.
 
-The host build, software Vulkan stereo draw and shader validation passed. The Android package and Quest hardware checks remain pending. The initial local Gradle attempt stopped at its distribution download, and the pinned Android SDK packages were absent.
+The host build, software Vulkan stereo draw, shader validation, and debug APK build and package verification passed. Quest hardware checks remain pending.
 
 ## Game and renderer
 

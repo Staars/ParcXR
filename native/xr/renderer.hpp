@@ -80,7 +80,6 @@ private:
     VkDeviceMemory depthMemory_{};
     VkFormat depthFormat_{};
     VkExtent2D extent_{};
-    bool encodeSrgb_{};
     VkPipelineLayout layout_{};
     VkDescriptorSetLayout descriptors_{};
     VkDescriptorPool descriptorPool_{};
