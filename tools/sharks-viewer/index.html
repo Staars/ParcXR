@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sharks vs Aliens · Asset viewer</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <svg class="fin" viewBox="0 0 52 38" aria-hidden="true">
+        <path
+          d="M1 30 Q13 26 19 17 Q26 6 46 2 Q32 12 35 25 Q41 28 51 24 Q42 32 28 29 Q13 26 1 30 M8 35 Q18 28 30 32 Q38 34 46 31 Q38 37 26 35 Q16 33 8 35"
+          fill="currentColor"
+        />
+      </svg>
+      <strong>SHARKS <i>VS</i> ALIENS</strong>
+      <small>Asset viewer</small>
+      <nav>
+        <select id="model" aria-label="Model">
+          <option value="shark">Great white</option>
+          <option value="bull">Bull shark</option>
+          <option value="hammerhead">Hammerhead</option>
+          <option value="diver">Scuba diver</option>
+          <option value="armored">Armored diver</option>
+          <option value="dpv">DPV diver</option>
+          <option value="pistol">Disc pistol</option>
+        </select>
+        <select id="scene" aria-label="Environment">
+          <option value="ocean">Open ocean</option>
+          <option value="studio">Studio</option>
+        </select>
+        <button id="reset" title="Reset view" aria-label="Reset view">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 9V3m0 6h6M3 9a9 9 0 1 1 1 8" />
+          </svg>
+          <span>Reset view</span>
+        </button>
+      </nav>
+    </header>
+    <main>
+      <div id="stage">
+        <div id="hunt" hidden>
+          <span>Divers <b id="swimmers">1</b></span>
+          <span>Caught <b id="caught">0</b></span>
+        </div>
+        <div id="mag" hidden>
+          <output id="ammo" aria-label="Discs remaining"></output>
+          <button id="reload">Reload</button>
+        </div>
+        <div id="hint" role="status">Loading assets…</div>
+      </div>
+      <section>
+        <div class="transport">
+          <label id="magazine" for="time" hidden>Magazine</label>
+          <button id="play" aria-label="Pause">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8 5v14M16 5v14" />
+            </svg>
+          </button>
+          <button id="restart" title="Replay" aria-label="Replay">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 5v14M19 5 9 12l10 7z" />
+            </svg>
+          </button>
+          <input
+            type="range"
+            id="time"
+            aria-label="Animation time"
+            min="0"
+            step=".001"
+            value="0"
+          />
+          <output id="stamp"></output>
+        </div>
+        <div class="desk">
+          <div class="motion">
+            <h2 id="mode">Motion</h2>
+            <div class="row">
+              <div id="clips"></div>
+              <div id="modes" role="group" aria-label="Control mode" hidden>
+                <button id="shark-mode">Shark</button>
+                <button id="pistol-mode">Pistol</button>
+              </div>
+              <div id="views" hidden>
+                <button id="side">Side</button>
+                <button id="rear">Rear</button>
+                <button id="top">Top</button>
+              </div>
+              <button id="demo">Chomp demo</button>
+            </div>
+          </div>
+          <div class="score">
+            <h2>
+              Score<label
+                >Music<input
+                  id="music"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step=".01"
+                  value=".75"
+              /></label>
+            </h2>
+            <div
+              id="music-track"
+              class="sound"
+              role="group"
+              aria-label="Score"
+            ></div>
+          </div>
+          <div class="effects">
+            <h2>
+              Sound effects<label
+                >Effects<input
+                  id="effects"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step=".01"
+                  value=".8"
+              /></label>
+            </h2>
+            <div id="sounds"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/main.ts"></script>
+  </body>
+</html>

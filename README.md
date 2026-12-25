@@ -1,5 +1,7 @@
 # QuestXHR · Marien-Cross
 
+**Sharks vs Aliens** — [Quest 3 handoff and development plan](tools/sharks-viewer/QUEST.md) · [Browser simulator and controls](tools/sharks-viewer/README.md)
+
 QuestXHR is a native Marien-Cross port for Meta Quest 3. Ride the 1.77 km cyclocross lap through the vineyard, east loop, west hairpins and north slope, or practise the timed west section. The course has four hurdles, grab posts, four riding surfaces, and three tyre pressures. Full-lap best times are stored on the headset.
 
 ## Touch controls

@@ -1,0 +1,24 @@
+{
+  "models": {
+    "shark": "shark.glb",
+    "bull": "bull.glb",
+    "hammerhead": "hammerhead.glb",
+    "diver": "diver.glb",
+    "armored": "armored.glb",
+    "dpv": "dpv.glb",
+    "pistol": "pistol.glb"
+  },
+  "audio": {
+    "reef": "reef.wav",
+    "trench": "trench.wav",
+    "dash": "dash.wav",
+    "bite": "bite.wav",
+    "cry": "cry.wav"
+  },
+  "scores": { "reef": "Black Current", "trench": "Trench Run" },
+  "clips": {
+    "Swim": [],
+    "Dash": [{ "time": 0, "sound": "dash" }],
+    "Bite": [{ "time": 0.4, "sound": "bite" }]
+  }
+}
