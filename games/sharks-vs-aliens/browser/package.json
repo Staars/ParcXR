@@ -1,0 +1,21 @@
+{
+  "name": "sharks-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "npm run build && vite preview --outDir dist",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "models": "node models.mjs",
+    "test": "node --experimental-strip-types check-motion.mjs && node --experimental-strip-types check-audio.mjs && node --experimental-strip-types check-pistol.mjs"
+  },
+  "dependencies": {
+    "three": "0.185.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.185.0",
+    "jpeg-js": "0.4.4",
+    "typescript": "6.0.3",
+    "vite": "8.0.10"
+  }
+}

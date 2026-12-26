@@ -1,11 +1,19 @@
-# QuestXHR · Fadenwache / Marien-Cross
+# QuestXHR · Sharks vs Aliens / Fadenwache / Marien-Cross
 
-Each game lives under `games/<name>/`. Open the standalone HTML file in
-`browser/` to play offline, or install the corresponding Quest 3 app.
-The `quest/` directory holds that game's native code and Android assets.
+Launch all three browser games from the repository root with Node 22.12+ and npm installed.
+
+```sh
+npm ci --prefix games/sharks-vs-aliens/browser
+npm start --prefix games/sharks-vs-aliens/browser
+```
+
+Open the printed URL and select **Sharks vs Aliens**, then **Chomp demo** to start the hunt.
+See the [controls](games/sharks-vs-aliens/browser/README.md) and [Quest development plan](games/sharks-vs-aliens/browser/QUEST.md).
+Fadenwache and Marien-Cross also run directly from their standalone HTML files.
 
 | Game | Browser | Quest 3 | Gradle flavor |
 | --- | --- | --- | --- |
+| Sharks vs Aliens | [Browser simulator](games/sharks-vs-aliens/browser/) | Planned | — |
 | Marien-Cross | [mariencross-spiel.html](games/mariencross/browser/mariencross-spiel.html) | [Native game and course](games/mariencross/quest/) | `marienCross` |
 | Fadenwache | [Fadenwache.html](games/fadenwache/browser/Fadenwache.html) | [Native game and models](games/fadenwache/quest/) | `fadenwache` |
 
