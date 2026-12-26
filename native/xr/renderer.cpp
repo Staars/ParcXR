@@ -44,6 +44,7 @@ Renderer::~Renderer() {
         destroyTargets();
         freeBuffer(world_.buffer);
         freeBuffer(cockpit_.buffer);
+        freeBuffer(atlas_.buffer);
         for (auto& frame : frames_) {
             freeBuffer(frame.uniforms);
             freeBuffer(frame.hud);
@@ -403,7 +404,12 @@ void Renderer::uploadMesh(DrawMesh& target, const Mesh& mesh) {
     freeBuffer(staging);
 }
 
-void Renderer::upload(Mesh&& world, Mesh&& cockpit) {
+void Renderer::uploadDefense(Mesh&& atlas) {
+    uploadMesh(atlas_, atlas);
+    models_ = std::move(atlas.chunks);
+}
+
+void Renderer::uploadRace(Mesh&& world, Mesh&& cockpit) {
     uploadMesh(world_, world);
     uploadMesh(cockpit_, cockpit);
     chunks_ = std::move(world.chunks);
@@ -421,11 +427,13 @@ void Renderer::bindMesh(VkCommandBuffer command, const DrawMesh& mesh) const {
     vkCmdBindIndexBuffer(command, mesh.buffer.handle, mesh.indexOffset, VK_INDEX_TYPE_UINT32);
 }
 
-void Renderer::render(uint32_t image, const Camera& camera, const Scene& scene) {
+void Renderer::render(uint32_t image, const Camera& camera, const Scene& scene, View view,
+                      std::span<const spider_defense::Instance> objects) {
     auto& frame = frames_[cursor_++ % frames_.size()];
     checkVk(vkWaitForFences(device_, 1, &frame.finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
-    const auto worldFromLocal = translation(scene.eye) * yaw(scene.heading - camera.originYaw) *
-                                translation(camera.origin * -1.f);
+    const bool room = view == View::defense;
+    const auto worldFromLocal = room ? Matrix::identity() :
+        translation(scene.eye) * yaw(scene.heading - camera.originYaw) * translation(camera.origin * -1.f);
     const auto headFromLocal = inversePose(poseMatrix(camera.head));
     FrameUniforms uniforms{};
     std::array<Frustum, eyeCount> planes;
@@ -451,7 +459,7 @@ void Renderer::render(uint32_t image, const Camera& camera, const Scene& scene) 
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
     };
     checkVk(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer");
-    const VkClearValue clear[]{ {.color = {{0, 0, 0, 1}}}, {.depthStencil = {1, 0}} };
+    const VkClearValue clear[]{ {.color = {{0, 0, 0, room ? 0.f : 1.f}}}, {.depthStencil = {1, 0}} };
     const VkRenderPassBeginInfo pass{
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
         .renderPass = pass_, .framebuffer = targets_.at(image).framebuffer, .renderArea = {{0, 0}, extent_},
@@ -460,30 +468,44 @@ void Renderer::render(uint32_t image, const Camera& camera, const Scene& scene) 
     vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &frame.descriptor, 0, nullptr);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, coursePipeline_);
-    const auto identity = Matrix::identity();
-    vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(identity), &identity);
-    bindMesh(cmd, world_);
-    uint32_t first = 0;
-    uint32_t count = 0;
-    for (const Chunk& chunk : chunks_) {
-        if (intersects(planes[0], chunk) || intersects(planes[1], chunk)) {
-            if (count == 0) first = chunk.firstIndex;
-            count += chunk.indexCount;
-        } else if (count != 0) {
-            vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
-            count = 0;
+    if (room) {
+        bindMesh(cmd, atlas_);
+        for (const auto& object : objects) {
+            const auto& range = models_.at(static_cast<size_t>(object.model));
+            const Matrix model{{
+                {object.x.x, object.x.y, object.x.z, 0},
+                {object.y.x, object.y.y, object.y.z, 0},
+                {object.z.x, object.z.y, object.z.z, 0},
+                {object.at.x, object.at.y, object.at.z, 1},
+            }};
+            vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(model), &model);
+            vkCmdDrawIndexed(cmd, range.indexCount, 1, range.firstIndex, 0, 0);
         }
+    } else {
+        const auto identity = Matrix::identity();
+        vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(identity), &identity);
+        bindMesh(cmd, world_);
+        uint32_t first = 0;
+        uint32_t count = 0;
+        for (const Chunk& chunk : chunks_) {
+            if (intersects(planes[0], chunk) || intersects(planes[1], chunk)) {
+                if (count == 0) first = chunk.firstIndex;
+                count += chunk.indexCount;
+            } else if (count != 0) {
+                vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
+                count = 0;
+            }
+        }
+        if (count != 0) vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
+        if (scene.showCockpit && cockpit_.indexCount > 0) {
+            const auto model = translation(scene.cockpit) * yaw(scene.heading + scene.steering);
+            vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(model), &model);
+            bindMesh(cmd, cockpit_);
+            vkCmdDrawIndexed(cmd, cockpit_.indexCount, 1, 0, 0, 0);
+        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
     }
-    if (count != 0) vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
-    if (scene.showCockpit && cockpit_.indexCount > 0) {
-        const auto model = translation(scene.cockpit) * yaw(scene.heading + scene.steering);
-        vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(model), &model);
-        bindMesh(cmd, cockpit_);
-        vkCmdDrawIndexed(cmd, cockpit_.indexCount, 1, 0, 0, 0);
-    }
-
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
-    vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipeline_);
     constexpr VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(cmd, 0, 1, &frame.hud.handle, &offset);

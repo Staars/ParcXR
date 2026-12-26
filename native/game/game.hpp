@@ -43,8 +43,9 @@ struct Hud {
     std::string title;
     std::string time;
     std::string status;
-    std::array<std::string, 5> details{};
+    std::array<std::string, 6> details{};
     float progress{-1.f};
+    enum class Style { race, manor, danger, clear } style{Style::race};
 };
 
 struct Scene {
@@ -66,11 +67,11 @@ public:
     virtual Mesh cockpit() const = 0;
     virtual void advance(double seconds, const Input& input) = 0;
     virtual void suspend() = 0;
-    virtual Scene scene() const = 0;
+    virtual Scene scene(bool hands = false) const = 0;
     virtual uint32_t best() const = 0;
 };
 
-inline constexpr char firstGameAsset[] = "mariencross.mcx";
-std::unique_ptr<Game> loadFirstGame(std::span<const uint8_t> data, uint32_t bestMs = 0);
+inline constexpr char marienCrossAsset[] = "mariencross.mcx";
+std::unique_ptr<Game> loadMarienCross(std::span<const uint8_t> data, uint32_t bestMs = 0);
 
 }  // namespace questxhr

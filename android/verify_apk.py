@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the arm64 OpenXR package and its offline race assets."""
+"""Check a standalone arm64 OpenXR package and its offline game assets."""
 
 import argparse
 import hashlib
@@ -15,7 +15,11 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 NAME = ANDROID + "name"
 ABI = "lib/arm64-v8a/"
 LIBRARIES = {ABI + path for path in ("libquestxhr.so", "libopenxr_loader.so", "libc++_shared.so")}
-SOURCE_ASSETS = Path(__file__).resolve().parent / "app" / "src" / "main" / "assets"
+GAMES_DIR = Path(__file__).resolve().parents[1] / "games"
+GAMES = {
+    "mariencross": ("org.questxhr.app", "Marien-Cross", {"mariencross.mcx", "credits.txt"}),
+    "fadenwache": ("org.questxhr.fadenwache", "Fadenwache", {"fadenwache.fwa"}),
+}
 
 
 def require(condition, message):
@@ -30,7 +34,8 @@ def sha256(file):
     return digest.digest()
 
 
-def verify_payload(apk):
+def verify_payload(apk, game):
+    _, _, assets = GAMES[game]
     with zipfile.ZipFile(apk) as archive:
         entries = archive.namelist()
         require(len(entries) == len(set(entries)), "APK contains duplicate entries")
@@ -47,22 +52,42 @@ def verify_payload(apk):
                 path = f"assets/shaders/{pipeline}.{stage}.spv"
                 with archive.open(path) as shader:
                     require(shader.read(4) == b"\x03\x02\x23\x07", f"Expected SPIR-V in {path}")
-        course = archive.getinfo("assets/mariencross.mcx")
-        with archive.open(course) as entry:
-            magic, version, length = struct.unpack("<4sII", entry.read(12))
-        require((magic, version, length) == (b"MCX1", 1, course.file_size), "Invalid packaged course")
-        for asset in ("mariencross.mcx", "credits.txt"):
-            with archive.open("assets/" + asset) as packaged, (SOURCE_ASSETS / asset).open("rb") as source:
+        excluded = set.union(*(spec[2] for spec in GAMES.values())) - assets
+        require(not any(f"assets/{asset}" in entries for asset in excluded), "APK contains another game's assets")
+        for asset in sorted(assets):
+            path = GAMES_DIR / game / "quest" / "assets" / asset
+            with archive.open("assets/" + asset) as packaged, path.open("rb") as source:
                 require(sha256(packaged) == sha256(source), f"Packaged {asset} differs from the checkout")
+        if game == "mariencross":
+            course = archive.getinfo("assets/mariencross.mcx")
+            with archive.open(course) as entry:
+                magic, version, length = struct.unpack("<4sII", entry.read(12))
+            require((magic, version, length) == (b"MCX1", 1, course.file_size), "Invalid packaged course")
+        else:
+            atlas = archive.getinfo("assets/fadenwache.fwa")
+            with archive.open(atlas) as entry:
+                magic, vertices, indices, models = struct.unpack("<4sIII", entry.read(16))
+            require(magic == b"FWA1" and atlas.file_size == 16 + 16 * vertices + 4 * (indices + models),
+                    "Invalid packaged Fadenwache model atlas")
         require(not any(path.endswith((".html", ".js", ".dex")) for path in entries),
                 "Unexpected browser or Java payload")
 
 
-def verify_manifest(manifest):
-    require(manifest.get("package") == "org.questxhr.app", "Unexpected package ID")
+def verify_manifest(manifest, game):
+    package_id, label, _ = GAMES[game]
+    require(manifest.get("package") == package_id, f"Expected package ID {package_id}")
     permissions = {node.get(NAME) for node in manifest if node.tag.startswith("uses-permission")}
     require("android.permission.INTERNET" not in permissions, "APK requests internet access")
     require("org.khronos.openxr.permission.OPENXR_SYSTEM" in permissions, "Missing OpenXR broker permission")
+    passthrough = manifest.find(f"uses-feature[@{NAME}='com.oculus.feature.PASSTHROUGH']")
+    if game == "fadenwache":
+        require(passthrough is not None and passthrough.get(ANDROID + "required") == "false",
+                "Missing optional Fadenwache passthrough declaration")
+    else:
+        require(passthrough is None, "Unexpected Marien-Cross passthrough declaration")
+    hands = manifest.find(f"uses-feature[@{NAME}='oculus.software.handtracking']")
+    require(hands is not None and hands.get(ANDROID + "required") == "false"
+            and "com.oculus.permission.HAND_TRACKING" in permissions, "Missing optional Quest hand tracking")
     sdk = manifest.find("uses-sdk")
     require(sdk is not None and sdk.get(ANDROID + "minSdkVersion") == "32"
             and sdk.get(ANDROID + "targetSdkVersion") == "34", "Unexpected Android SDK levels")
@@ -82,6 +107,7 @@ def verify_manifest(manifest):
             "Missing OpenXR runtime broker queries")
     app = manifest.find("application")
     require(app is not None and app.get(ANDROID + "hasCode") == "false", "App must use NativeActivity")
+    require(app.get(ANDROID + "label") == label, f"Expected launcher label {label}")
     devices = app.find(f"meta-data[@{NAME}='com.oculus.supportedDevices']")
     require(devices is not None and "quest3" in devices.get(ANDROID + "value", "").split("|"),
             "Missing Quest 3 device declaration")
@@ -104,17 +130,18 @@ def verify_manifest(manifest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk")
+    parser.add_argument("--game", required=True, choices=GAMES)
     parser.add_argument("--apkanalyzer", default="apkanalyzer")
     args = parser.parse_args()
     try:
-        verify_payload(args.apk)
+        verify_payload(args.apk, args.game)
         xml = subprocess.check_output([args.apkanalyzer, "manifest", "print", args.apk])
-        verify_manifest(ET.fromstring(xml))
+        verify_manifest(ET.fromstring(xml), args.game)
     except (OSError, ValueError, KeyError, struct.error, zipfile.BadZipFile, ET.ParseError,
             subprocess.CalledProcessError) as error:
         print(f"APK verification failed: {error}", file=sys.stderr)
         return 1
-    print("APK verified: arm64-v8a, NativeActivity, OpenXR broker and loader, SPIR-V, and offline course")
+    print(f"{GAMES[args.game][1]} APK verified: launcher, arm64-v8a, OpenXR, SPIR-V, and offline assets")
     return 0
 
 

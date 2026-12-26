@@ -1,4 +1,5 @@
 #include "actions.hpp"
+#include "math.hpp"
 
 #include <android/log.h>
 
@@ -9,7 +10,7 @@ namespace questxhr::xr {
 
 void Actions::initialize(XrInstance instance, XrSession session, bool touchPlus) {
     const XrActionSetCreateInfo setInfo{
-        .type = XR_TYPE_ACTION_SET_CREATE_INFO, .actionSetName = "riding", .localizedActionSetName = "Riding",
+        .type = XR_TYPE_ACTION_SET_CREATE_INFO, .actionSetName = "play", .localizedActionSetName = QUESTXHR_APP_NAME,
     };
     checkXr(instance, xrCreateActionSet(instance, &setInfo, &set_), "xrCreateActionSet");
     struct Binding {
@@ -28,6 +29,8 @@ void Actions::initialize(XrInstance instance, XrSession session, bool touchPlus)
         {XR_ACTION_TYPE_BOOLEAN_INPUT, "tyres", "Change tyre pressure", "/user/hand/left/input/y/click"},
         {XR_ACTION_TYPE_BOOLEAN_INPUT, "course", "Change course", "/user/hand/left/input/thumbstick/click"},
         {XR_ACTION_TYPE_BOOLEAN_INPUT, "recenter", "Recenter riding pose", "/user/hand/right/input/thumbstick/click"},
+        {XR_ACTION_TYPE_POSE_INPUT, "left_aim", "Place defenses", "/user/hand/left/input/aim/pose"},
+        {XR_ACTION_TYPE_POSE_INPUT, "right_aim", "Aim pulse", "/user/hand/right/input/aim/pose"},
     };
     static_assert(std::size(definitions) == count);
     std::array<XrActionSuggestedBinding, count> bindings{};
@@ -59,14 +62,26 @@ void Actions::initialize(XrInstance instance, XrSession session, bool touchPlus)
         .type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO, .countActionSets = 1, .actionSets = &set_,
     };
     checkXr(instance, xrAttachSessionActionSets(session, &attach), "xrAttachSessionActionSets");
+    for (size_t i = 0; i < aim_.size(); ++i) {
+        const XrActionSpaceCreateInfo space{
+            .type = XR_TYPE_ACTION_SPACE_CREATE_INFO, .action = actions_[leftAim + i],
+            .poseInActionSpace = {.orientation = {.w = 1}},
+        };
+        checkXr(instance, xrCreateActionSpace(session, &space, &aim_[i]), "xrCreateActionSpace");
+    }
 }
 
 void Actions::destroy() noexcept {
+    for (auto& space : aim_) {
+        if (space != XR_NULL_HANDLE) xrDestroySpace(space);
+        space = XR_NULL_HANDLE;
+    }
     if (set_ != XR_NULL_HANDLE) xrDestroyActionSet(set_);
     set_ = XR_NULL_HANDLE;
 }
 
-XrResult Actions::poll(XrInstance instance, XrSession session, Input& input) {
+XrResult Actions::poll(XrInstance instance, XrSession session, XrSpace room, XrTime displayTime,
+                       Input& input, spider_defense::Controls& controls) {
     const XrActiveActionSet active{.actionSet = set_};
     const XrActionsSyncInfo sync{
         .type = XR_TYPE_ACTIONS_SYNC_INFO, .countActiveActionSets = 1, .activeActionSets = &active,
@@ -91,7 +106,8 @@ XrResult Actions::poll(XrInstance instance, XrSession session, Input& input) {
                                XrActionStateFloat{.type = XR_TYPE_ACTION_STATE_FLOAT}, "xrGetActionStateFloat");
         return result == XR_SUCCESS && state.isActive ? state.currentState : 0.f;
     };
-    const auto button = [&](Action action, bool edge = true) {
+    std::array<bool, count> held{};
+    const auto button = [&](Action action) {
         const auto state = get(action, xrGetActionStateBoolean,
                                XrActionStateBoolean{.type = XR_TYPE_ACTION_STATE_BOOLEAN}, "xrGetActionStateBoolean");
         if (result != XR_SUCCESS || !state.isActive) {
@@ -99,18 +115,40 @@ XrResult Actions::poll(XrInstance instance, XrSession session, Input& input) {
             return false;
         }
         if (!state.currentState) armed_[action] = true;
-        return armed_[action] && state.currentState && (!edge || state.changedSinceLastSync);
+        held[action] = armed_[action] && state.currentState;
+        return held[action] && state.changedSinceLastSync;
     };
     const auto stick = get(steer, xrGetActionStateVector2f,
                            XrActionStateVector2f{.type = XR_TYPE_ACTION_STATE_VECTOR2F}, "xrGetActionStateVector2f");
     constexpr float deadZone = .15f;
     const float x = result == XR_SUCCESS && stick.isActive ? stick.currentState.x : 0;
     const float direction = std::abs(x) > deadZone ? (x - std::copysign(deadZone, x)) / (1 - deadZone) : 0;
+    controls.x = button(run);
     const Input sampled{
         .steer = direction, .pedal = analog(pedal), .brake = analog(brake),
-        .run = button(run, false), .hop = button(hop), .menu = button(menu),
+        .run = held[run], .hop = button(hop), .menu = button(menu),
         .changeTyres = button(tyres), .changeCourse = button(course), .recenter = button(recenter),
     };
+    controls.a = sampled.hop;
+    controls.b = sampled.menu;
+    controls.y = sampled.changeTyres;
+    controls.leftTrigger = sampled.brake;
+    controls.rightTrigger = sampled.pedal;
+    if (room != XR_NULL_HANDLE) {
+        for (size_t i = 0; i < aim_.size(); ++i) {
+            const auto pose = get(static_cast<Action>(leftAim + i), xrGetActionStatePose,
+                XrActionStatePose{.type = XR_TYPE_ACTION_STATE_POSE}, "xrGetActionStatePose");
+            if (result != XR_SUCCESS || !pose.isActive) continue;
+            XrSpaceLocation location{.type = XR_TYPE_SPACE_LOCATION};
+            result = xrLocateSpace(aim_[i], room, displayTime, &location);
+            checkXr(instance, result, "xrLocateSpace (aim)");
+            constexpr auto valid = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
+            if (result != XR_SUCCESS || (location.locationFlags & valid) != valid) continue;
+            const auto m = poseMatrix(location.pose);
+            auto& ray = i == 0 ? controls.left : controls.right;
+            ray = {{m[3][0], m[3][1], m[3][2]}, {-m[2][0], -m[2][1], -m[2][2]}, true};
+        }
+    }
     if (result == XR_SUCCESS) input = sampled;
     else disarm();
     return result;

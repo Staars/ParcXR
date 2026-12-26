@@ -8,9 +8,9 @@ namespace questxhr::xr {
 namespace {
 
 using Color = std::array<uint8_t, 4>;
-constexpr Color panel{21, 33, 28, 228};
+
 constexpr Color ivory{242, 238, 219, 255};
-constexpr Color accent{242, 122, 161, 255};
+
 constexpr Color muted{182, 198, 180, 255};
 constexpr float distance = -2.4f;
 
@@ -70,6 +70,10 @@ void text(std::vector<Vertex>& vertices, std::string_view word, float top, float
 
 void buildHud(const Hud& hud, std::vector<Vertex>& vertices) {
     vertices.clear();
+    const auto panel = hud.style == Hud::Style::race ? Color{21,33,28,228} : Color{27,18,40,227};
+    const auto accent = hud.style == Hud::Style::danger ? Color{255,89,79,255} :
+                        hud.style == Hud::Style::clear ? Color{87,255,170,255} :
+                        hud.style == Hud::Style::manor ? Color{255,194,101,255} : Color{242,122,161,255};
     const bool racing = hud.progress >= 0;
     const float top = racing ? .94f : .45f;
     const float halfWidth = racing ? .72f : 1.09f;

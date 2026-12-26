@@ -1,5 +1,7 @@
 #include "actions.hpp"
 #include "assets.hpp"
+#include "hands.hpp"
+#include "passthrough.hpp"
 #include "recenter.hpp"
 #include "renderer.hpp"
 
@@ -16,6 +18,8 @@ namespace {
 
 constexpr auto stereo = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr auto opaque = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+constexpr auto appView = View::QUESTXHR_APP_VIEW;
+constexpr bool defenseApp = appView == View::defense;
 
 template<typename T, typename Call>
 std::vector<T> enumerate(XrInstance instance, const char* what, Call call, const T& initial = {}) {
@@ -30,7 +34,8 @@ std::vector<T> enumerate(XrInstance instance, const char* what, Call call, const
 
 struct AndroidState { bool resumed{}; };
 
-enum class RenderResult { skipped, submitted, sessionLost };
+enum class RenderResult { skipped, submitted, quit, sessionLost };
+enum class TrackingResult { unavailable, valid, sessionLost };
 
 void onCommand(android_app* app, int32_t command) {
     auto& state = *static_cast<AndroidState*>(app->userData);
@@ -74,16 +79,28 @@ private:
     void instance();
     void setupSwapchain();
     XrSpace createSpace(XrReferenceSpaceType kind) const;
+    TrackingResult locate(XrTime time, XrSpace space, bool floorTracked, Camera& camera) const;
     RenderResult render(const XrFrameState& frame, bool canPlay,
-                        std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews);
+                        std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews,
+                        bool& roomFrame);
     void pause();
+    void startRoom();
     uint32_t readRecord();
     void saveRecord();
 
     ANativeActivity* activity_;
     Renderer graphics_;
     Actions actions_;
+    Hands hands_;
+    Gestures gestures_;
+    bool supportsHands_{}, selectHandSource_{}, usingHands_{}, bothHands_{};
     std::unique_ptr<Game> game_;
+    spider_defense::Fadenwache defense_;
+    std::vector<spider_defense::Instance> objects_;
+    Passthrough passthrough_;
+    bool supportsRoom_{}, roomInterrupted_{}, roomWasReady_{};
+    XrSpace room_{XR_NULL_HANDLE};
+    Recenter roomChanges_;
     XrInstance instance_{XR_NULL_HANDLE};
     XrSystemId system_{XR_NULL_SYSTEM_ID};
     XrSession session_{XR_NULL_HANDLE};
@@ -91,7 +108,7 @@ private:
     XrSwapchain swapchain_{XR_NULL_HANDLE};
     VkExtent2D extent_{};
     bool touchPlus_{}, userPresence_{}, present_{true};
-    bool running_{}, visible_{}, focused_{};
+    bool running_{}, visible_{}, focused_{}, exiting_{};
     XrTime lastFrame_{};
     Recenter recenter_;
     Vec3 origin_{};
@@ -103,10 +120,13 @@ private:
 XrApp::~XrApp() {
     graphics_.destroyTargets();
     if (swapchain_ != XR_NULL_HANDLE) xrDestroySwapchain(swapchain_);
+    passthrough_.stop();
+    hands_.destroy();
+    if (room_) xrDestroySpace(room_);
     if (head_ != XR_NULL_HANDLE) xrDestroySpace(head_);
     if (local_ != XR_NULL_HANDLE) xrDestroySpace(local_);
-    if (session_ != XR_NULL_HANDLE) xrDestroySession(session_);
     actions_.destroy();
+    if (session_ != XR_NULL_HANDLE) xrDestroySession(session_);
     if (instance_ != XR_NULL_HANDLE) xrDestroyInstance(instance_);
 }
 
@@ -131,8 +151,19 @@ void XrApp::instance() {
     }
     touchPlus_ = has(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
     if (touchPlus_) enabled.push_back(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
+    supportsHands_ = has(XR_EXT_HAND_TRACKING_EXTENSION_NAME) && has(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
+    if (supportsHands_) {
+        enabled.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+        enabled.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
+        selectHandSource_ = has(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
+        if (selectHandSource_) enabled.push_back(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
+    }
     userPresence_ = has(XR_EXT_USER_PRESENCE_EXTENSION_NAME);
     if (userPresence_) enabled.push_back(XR_EXT_USER_PRESENCE_EXTENSION_NAME);
+    if constexpr (defenseApp) {
+        supportsRoom_ = has(XR_FB_PASSTHROUGH_EXTENSION_NAME);
+        if (supportsRoom_) enabled.push_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
+    }
     const XrInstanceCreateInfoAndroidKHR android{
         .type = XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR,
         .applicationVM = activity_->vm, .applicationActivity = activity_->clazz,
@@ -140,7 +171,8 @@ void XrApp::instance() {
     const XrInstanceCreateInfo info{
         .type = XR_TYPE_INSTANCE_CREATE_INFO,
         .next = &android,
-        .applicationInfo = {.applicationName = "QuestXHR", .applicationVersion = 1, .apiVersion = XR_MAKE_VERSION(1, 0, 0)},
+        .applicationInfo = {.applicationName = QUESTXHR_APP_NAME, .applicationVersion = 1,
+                            .apiVersion = XR_MAKE_VERSION(1, 0, 0)},
         .enabledExtensionCount = static_cast<uint32_t>(enabled.size()), .enabledExtensionNames = enabled.data(),
     };
     checkXr(XR_NULL_HANDLE, xrCreateInstance(&info, &instance_), "xrCreateInstance");
@@ -178,12 +210,33 @@ void XrApp::initialize() {
     checkXr(instance_, xrCreateSession(instance_, &session, &session_), "xrCreateSession");
     local_ = createSpace(XR_REFERENCE_SPACE_TYPE_LOCAL);
     head_ = createSpace(XR_REFERENCE_SPACE_TYPE_VIEW);
+    if (supportsRoom_) {
+        XrSystemPassthroughProperties2FB caps{.type = XR_TYPE_SYSTEM_PASSTHROUGH_PROPERTIES2_FB};
+        XrSystemProperties props{.type = XR_TYPE_SYSTEM_PROPERTIES, .next = &caps};
+        supportsRoom_ = xrGetSystemProperties(instance_, system_, &props) == XR_SUCCESS &&
+                        (caps.capabilities & XR_PASSTHROUGH_CAPABILITY_BIT_FB) &&
+                        props.graphicsProperties.maxLayerCount >= 2;
+        const XrReferenceSpaceCreateInfo space{
+            .type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO, .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE,
+            .poseInReferenceSpace = {.orientation = {.w = 1}},
+        };
+        if (supportsRoom_ && xrCreateReferenceSpace(session_, &space, &room_) != XR_SUCCESS) {
+            room_ = XR_NULL_HANDLE;
+        }
+    }
     actions_.initialize(instance_, session_, touchPlus_);
+    if (supportsHands_) hands_.initialize(instance_, system_, session_, selectHandSource_);
     setupSwapchain();
 
-    savedRecord_ = readRecord();
-    game_ = loadFirstGame(readAsset(activity_->assetManager, firstGameAsset), savedRecord_);
-    graphics_.upload(game_->takeWorld(), game_->cockpit());
+    auto* assets = activity_->assetManager;
+    if constexpr (defenseApp) {
+        graphics_.uploadDefense(spider_defense::makeAtlas(readAsset(assets, spider_defense::hallAsset)));
+    } else {
+        savedRecord_ = readRecord();
+        game_ = loadMarienCross(readAsset(assets, marienCrossAsset), savedRecord_);
+        graphics_.uploadRace(game_->takeWorld(), game_->cockpit());
+    }
+    __android_log_print(ANDROID_LOG_INFO, logTag, "%s start screen ready", QUESTXHR_APP_NAME);
 }
 
 void XrApp::setupSwapchain() {
@@ -231,9 +284,17 @@ void XrApp::setupSwapchain() {
 }
 
 void XrApp::pause() {
-    if (game_) game_->suspend();
+    if constexpr (defenseApp) defense_.suspend();
+    else if (game_) game_->suspend();
     actions_.disarm();
+    gestures_.reset();
     lastFrame_ = 0;
+}
+
+void XrApp::startRoom() {
+    roomInterrupted_ = false;
+    if (room_) passthrough_.start(instance_, session_);
+    else __android_log_print(ANDROID_LOG_WARN, logTag, "Fadenwache needs passthrough and floor tracking");
 }
 
 bool XrApp::events() {
@@ -261,12 +322,15 @@ bool XrApp::events() {
                 if (started == XR_SESSION_LOSS_PENDING) return false;
                 checkXr(instance_, started, "xrBeginSession");
                 running_ = true;
+                if constexpr (defenseApp) startRoom();
             }
             if (update.state == XR_SESSION_STATE_STOPPING && running_) {
+                if constexpr (defenseApp) passthrough_.stop();
                 const auto stopped = xrEndSession(session_);
                 if (stopped == XR_SESSION_LOSS_PENDING) return false;
                 checkXr(instance_, stopped, "xrEndSession");
                 running_ = false;
+                if (exiting_) return false;
             }
             if (update.state == XR_SESSION_STATE_EXITING || update.state == XR_SESSION_STATE_LOSS_PENDING) {
                 return false;
@@ -275,8 +339,31 @@ bool XrApp::events() {
         }
         case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING: {
             const auto& update = reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event);
-            if (update.session == session_ && update.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
+            if (update.session != session_) break;
+            if constexpr (defenseApp) {
+                if (update.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_STAGE)
+                    roomChanges_.schedule(update.changeTime);
+            } else if (update.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
                 recenter_.schedule(update.changeTime);
+            }
+            break;
+        }
+        case XR_TYPE_EVENT_DATA_PASSTHROUGH_STATE_CHANGED_FB: {
+            if constexpr (defenseApp) {
+                const auto& update = reinterpret_cast<const XrEventDataPassthroughStateChangedFB&>(event);
+                if (!running_) break;
+                if (update.flags & XR_PASSTHROUGH_STATE_CHANGED_NON_RECOVERABLE_ERROR_BIT_FB) {
+                    pause();
+                    passthrough_.stop();
+                } else if (update.flags & XR_PASSTHROUGH_STATE_CHANGED_REINIT_REQUIRED_BIT_FB) {
+                    pause();
+                    startRoom();
+                } else if (update.flags & XR_PASSTHROUGH_STATE_CHANGED_RECOVERABLE_ERROR_BIT_FB) {
+                    pause();
+                    roomInterrupted_ = true;
+                } else if (update.flags & XR_PASSTHROUGH_STATE_CHANGED_RESTORED_ERROR_BIT_FB) {
+                    roomInterrupted_ = false;
+                }
             }
             break;
         }
@@ -290,6 +377,7 @@ bool XrApp::events() {
         }
         case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED:
             actions_.disarm();
+            gestures_.reset();
             break;
         default:
             break;
@@ -297,56 +385,142 @@ bool XrApp::events() {
     }
 }
 
-RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
-                          std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews) {
-    const XrViewLocateInfo locate{
+TrackingResult XrApp::locate(XrTime time, XrSpace space, bool floorTracked, Camera& camera) const {
+    const XrViewLocateInfo info{
         .type = XR_TYPE_VIEW_LOCATE_INFO, .viewConfigurationType = stereo,
-        .displayTime = frame.predictedDisplayTime, .space = local_,
+        .displayTime = time, .space = space,
     };
-    Camera camera{};
     for (auto& view : camera.eyes) view.type = XR_TYPE_VIEW;
     uint32_t count = 0;
     XrViewState viewState{.type = XR_TYPE_VIEW_STATE};
-    const auto located = xrLocateViews(session_, &locate, &viewState, eyeCount, &count, camera.eyes.data());
+    const auto located = xrLocateViews(session_, &info, &viewState, eyeCount, &count, camera.eyes.data());
     checkXr(instance_, located, "xrLocateViews");
-    if (located == XR_SESSION_LOSS_PENDING) return RenderResult::sessionLost;
+    if (located == XR_SESSION_LOSS_PENDING) return TrackingResult::sessionLost;
     XrSpaceLocation head{.type = XR_TYPE_SPACE_LOCATION};
-    const auto headLocated = xrLocateSpace(head_, local_, frame.predictedDisplayTime, &head);
+    const auto headLocated = xrLocateSpace(head_, space, time, &head);
     checkXr(instance_, headLocated, "xrLocateSpace (head)");
-    if (headLocated == XR_SESSION_LOSS_PENDING) return RenderResult::sessionLost;
+    if (headLocated == XR_SESSION_LOSS_PENDING) return TrackingResult::sessionLost;
     constexpr auto validView = XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT;
     constexpr auto validHead = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
     if (count != eyeCount || (viewState.viewStateFlags & validView) != validView ||
-        (head.locationFlags & validHead) != validHead) {
+        (head.locationFlags & validHead) != validHead ||
+        (floorTracked && !(head.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT))) {
+        return TrackingResult::unavailable;
+    }
+    camera.head = head.pose;
+    return TrackingResult::valid;
+}
+
+RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
+                          std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews,
+                          bool& roomFrame) {
+    const auto time = frame.predictedDisplayTime;
+    Camera camera{};
+    roomFrame = defenseApp && passthrough_.active() && !roomInterrupted_;
+    auto space = roomFrame ? room_ : local_;
+    auto tracking = locate(time, space, roomFrame, camera);
+    if (roomFrame && tracking == TrackingResult::unavailable) {
+        // Keep a readable recovery HUD in local space while the floor pose is unavailable.
+        roomFrame = false;
+        space = local_;
+        tracking = locate(time, space, false, camera);
+    }
+    if (tracking == TrackingResult::sessionLost) return RenderResult::sessionLost;
+    if (tracking != TrackingResult::valid) {
         pause();
         return RenderResult::skipped;
     }
+    if constexpr (defenseApp) {
+        // Keep hand input available on the recovery screen. Disarm commands
+        // when crossing between room and local space.
+        if (roomFrame != roomWasReady_) {
+            pause();
+            roomWasReady_ = roomFrame;
+        }
+        if (roomFrame && roomChanges_.update(time, false)) {
+            // A new stage origin invalidates the old room placement.
+            defense_.reset();
+            pause();
+        }
+    }
 
     Input input{};
+    spider_defense::Controls controls{};
+    float quitProgress = 0;
     if (canPlay) {
-        const auto sampled = actions_.poll(instance_, session_, input);
+        const auto sampled = actions_.poll(instance_, session_, roomFrame ? room_ : XR_NULL_HANDLE,
+                                           time, input, controls);
         if (sampled == XR_SESSION_LOSS_PENDING) return RenderResult::sessionLost;
         // Focus may change between polling session events and syncing actions.
         if (sampled == XR_SESSION_NOT_FOCUSED) {
             canPlay = false;
             pause();
         }
+        if (canPlay && hands_.available()) {
+            std::array<HandSample, 2> samples{};
+            bool active = false;
+            const auto result = hands_.poll(space, time, samples, active);
+            if (result == XR_SESSION_LOSS_PENDING) return RenderResult::sessionLost;
+            if (result != XR_SUCCESS) {
+                __android_log_print(ANDROID_LOG_WARN, logTag, "Hand input unavailable: %s", xrError(instance_, result).c_str());
+                hands_.destroy();
+                active = false;
+            }
+            // Losing sight of both hands does not imply a switch to controllers.
+            const bool hands = active || (usingHands_ && hands_.available() &&
+                                          !controls.left.tracked && !controls.right.tracked);
+            if (usingHands_ != hands) {
+                pause();
+                usingHands_ = hands;
+                input = {};
+                controls = {};
+                __android_log_print(ANDROID_LOG_INFO, logTag, "Input: %s", hands ? "hands" : "Touch");
+            }
+            if (usingHands_) {
+                bothHands_ = samples[0].aim.tracked && samples[1].aim.tracked;
+                const double elapsed = lastFrame_ > 0 ? (time - lastFrame_) * 1e-9 : 0.;
+                auto phase = spider_defense::Phase::setup;
+                if constexpr (defenseApp) phase = defense_.game().phase();
+                else if (!bothHands_) game_->suspend();
+                const auto mapped = gestures_.sample(elapsed, samples, phase);
+                quitProgress = mapped.quitProgress;
+                if (quitProgress >= 1) return RenderResult::quit;
+                input = mapped.bike;
+                controls = mapped.defense;
+            }
+        }
     }
 
-    if (recenter_.update(frame.predictedDisplayTime, input.recenter)) {
-        const auto& p = head.pose.position;
-        origin_ = Vec3{p.x, p.y, p.z};
-        const auto orientation = poseMatrix(head.pose);
-        originYaw_ = std::atan2(orientation[2][0], orientation[2][2]);
+    if constexpr (!defenseApp) {
+        if (recenter_.update(time, input.recenter)) {
+            const auto& p = camera.head.position;
+            origin_ = Vec3{p.x, p.y, p.z};
+            const auto orientation = poseMatrix(camera.head);
+            originYaw_ = std::atan2(orientation[2][0], orientation[2][2]);
+        }
+        camera.origin = origin_;
+        camera.originYaw = originYaw_;
     }
-    camera.head = head.pose;
-    camera.origin = origin_;
-    camera.originYaw = originYaw_;
-    if (canPlay) {
-        const double seconds = lastFrame_ > 0 ? (frame.predictedDisplayTime - lastFrame_) * 1e-9 : 0.0;
-        lastFrame_ = frame.predictedDisplayTime;
-        game_->advance(seconds, input);
-        saveRecord();
+    const double seconds = lastFrame_ > 0 ? (time - lastFrame_) * 1e-9 : 0.0;
+    if (canPlay) lastFrame_ = time;
+    if (quitProgress > 0) {
+        // Stop gameplay without resetting the pinch timer. A cancelled quit
+        // leaves an active ride or wave paused.
+        if constexpr (defenseApp) defense_.suspend();
+        else game_->suspend();
+    } else if (canPlay && (!defenseApp || roomFrame)) {
+        if constexpr (defenseApp) {
+            const auto& p = camera.head.position;
+            controls.head = {p.x, p.y, p.z};
+            const auto pose = poseMatrix(camera.head);
+            controls.forward = {-pose[2][0], 0, -pose[2][2]};
+            const auto phase = defense_.game().phase();
+            defense_.advance(seconds, controls);
+            if (phase != defense_.game().phase()) gestures_.reset();
+        } else {
+            game_->advance(seconds, input);
+            saveRecord();
+        }
     }
 
     const XrSwapchainImageAcquireInfo acquire{.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -365,7 +539,26 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
         return RenderResult::sessionLost;
     }
     try {
-        graphics_.render(image, camera, game_->scene());
+        Scene scene{};
+        if constexpr (defenseApp) {
+            if (roomFrame) {
+                scene.hud = defense_.hud(usingHands_);
+                defense_.draw(objects_);
+            } else {
+                objects_.clear();
+                scene.hud.style = Hud::Style::manor;
+                scene.hud.title = "FADENWACHE";
+                scene.hud.status = "CHECK PASSTHROUGH AND FLOOR TRACKING";
+                scene.hud.details[0] = passthrough_.active() ? "RETURN TO YOUR QUEST PLAY AREA" :
+                                                              "SET UP YOUR BOUNDARY AND REOPEN THE APP";
+            }
+        } else {
+            scene = game_->scene(usingHands_);
+        }
+        if (usingHands_ && !bothHands_ && (!defenseApp || roomFrame))
+            scene.hud.status = "SHOW BOTH OPEN HANDS";
+        if (usingHands_) showHandQuit(scene.hud, quitProgress);
+        graphics_.render(image, camera, scene, appView, objects_);
     } catch (...) {
         xrReleaseSwapchainImage(swapchain_, &release);
         throw;
@@ -385,7 +578,7 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
 }
 
 bool XrApp::frame(bool resumed) {
-    const bool canPlay = resumed && focused_ && present_;
+    const bool canPlay = resumed && focused_ && present_ && !exiting_;
     if (!canPlay) pause();
     const XrFrameWaitInfo wait{.type = XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState timing{.type = XR_TYPE_FRAME_STATE};
@@ -396,25 +589,31 @@ bool XrApp::frame(bool resumed) {
     checkXr(instance_, begun, "xrBeginFrame");
 
     std::array<XrCompositionLayerProjectionView, eyeCount> views{};
-    const XrCompositionLayerProjection projection{
+    XrCompositionLayerProjection projection{
         .type = XR_TYPE_COMPOSITION_LAYER_PROJECTION,
-        .space = local_, .viewCount = eyeCount, .views = views.data(),
+        .viewCount = eyeCount, .views = views.data(),
     };
-    const auto* layer = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
+    const XrCompositionLayerBaseHeader* layers[]{
+        passthrough_.layer(), reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection),
+    };
     XrFrameEndInfo end{
         .type = XR_TYPE_FRAME_END_INFO, .displayTime = timing.predictedDisplayTime, .environmentBlendMode = opaque,
     };
     auto rendered = RenderResult::skipped;
+    bool roomFrame = false;
     try {
         if (waited != XR_SESSION_LOSS_PENDING && begun != XR_SESSION_LOSS_PENDING &&
             resumed && visible_ && present_ && timing.shouldRender) {
-            rendered = render(timing, canPlay, views);
+            rendered = render(timing, canPlay, views, roomFrame);
         }
         if (rendered == RenderResult::submitted) {
-            end.layerCount = 1;
-            end.layers = &layer;
+            projection.space = roomFrame ? room_ : local_;
+            if (roomFrame) projection.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            end.layerCount = roomFrame ? 2 : 1;
+            end.layers = roomFrame ? layers : layers + 1;
         } else {
             lastFrame_ = 0;
+            gestures_.reset();
         }
     } catch (...) {
         xrEndFrame(session_, &end);
@@ -422,8 +621,16 @@ bool XrApp::frame(bool resumed) {
     }
     const auto ended = xrEndFrame(session_, &end);
     checkXr(instance_, ended, "xrEndFrame");
-    return waited != XR_SESSION_LOSS_PENDING && begun != XR_SESSION_LOSS_PENDING &&
-           rendered != RenderResult::sessionLost && ended != XR_SESSION_LOSS_PENDING;
+    if (waited == XR_SESSION_LOSS_PENDING || begun == XR_SESSION_LOSS_PENDING ||
+        rendered == RenderResult::sessionLost || ended == XR_SESSION_LOSS_PENDING) return false;
+    if (rendered == RenderResult::quit) {
+        __android_log_print(ANDROID_LOG_INFO, logTag, "Quit requested by hand");
+        const auto result = xrRequestExitSession(session_);
+        checkXr(instance_, result, "xrRequestExitSession");
+        if (result == XR_SESSION_LOSS_PENDING) return false;
+        exiting_ = true;
+    }
+    return true;
 }
 
 uint32_t XrApp::readRecord() {

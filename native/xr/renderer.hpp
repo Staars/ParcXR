@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hud.hpp"
+#include "fadenwache.hpp"
 #include "math.hpp"
 
 #include <android/asset_manager.h>
@@ -8,6 +9,7 @@
 namespace questxhr::xr {
 
 inline constexpr size_t eyeCount = 2;
+enum class View { race, defense };
 
 struct Camera {
     std::array<XrView, eyeCount> eyes;
@@ -27,8 +29,10 @@ public:
     XrGraphicsBindingVulkan2KHR binding() const;
     void createTargets(AAssetManager* assets, std::span<const XrSwapchainImageVulkan2KHR> images,
                        VkFormat colorFormat, VkExtent2D extent);
-    void upload(Mesh&& world, Mesh&& cockpit);
-    void render(uint32_t image, const Camera& camera, const Scene& scene);
+    void uploadRace(Mesh&& world, Mesh&& cockpit);
+    void uploadDefense(Mesh&& atlas);
+    void render(uint32_t image, const Camera& camera, const Scene& scene, View view,
+                std::span<const spider_defense::Instance> objects);
     void destroyTargets() noexcept;
 
 private:
@@ -87,7 +91,8 @@ private:
     std::array<Frame, 3> frames_{};
     std::vector<Target> targets_;
     std::vector<Chunk> chunks_;
-    DrawMesh world_, cockpit_;
+    DrawMesh world_, cockpit_, atlas_;
+    std::vector<Chunk> models_;
     std::vector<Vertex> hudVertices_;
     size_t cursor_{};
 };

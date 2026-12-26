@@ -10,7 +10,6 @@ android {
     enableKotlin = false
 
     defaultConfig {
-        applicationId = 'org.questxhr.app'
         minSdk = 32
         targetSdk = 34
         versionCode = 1
@@ -28,6 +27,22 @@ android {
 
         shaders {
             glslcArgs '--target-env=vulkan1.1', '-O'
+        }
+    }
+
+    flavorDimensions += 'game'
+    productFlavors {
+        marienCross {
+            dimension = 'game'
+            applicationId = 'org.questxhr.app'
+            manifestPlaceholders = [appLabel: 'Marien-Cross']
+            externalNativeBuild.cmake.arguments '-DQUESTXHR_GAME=mariencross'
+        }
+        fadenwache {
+            dimension = 'game'
+            applicationId = 'org.questxhr.fadenwache'
+            manifestPlaceholders = [appLabel: 'Fadenwache']
+            externalNativeBuild.cmake.arguments '-DQUESTXHR_GAME=fadenwache'
         }
     }
 
@@ -52,7 +67,11 @@ android {
         noCompress.add('mcx')
     }
 
-    sourceSets.main.shaders.setSrcDirs(['../../shaders'])
+    sourceSets {
+        main.shaders.setSrcDirs(['../../shaders'])
+        marienCross.setRoot('../../games/mariencross/quest')
+        fadenwache.setRoot('../../games/fadenwache/quest')
+    }
 }
 
 dependencies {

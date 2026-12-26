@@ -25,4 +25,6 @@ void main() {
     }
     ink = pow(color.rgb, vec3(2.2));
     gl_Position = frame.world[gl_ViewIndex] * vec4(worldPosition, 1.0);
+    // Keep the floor pattern fixed to the hall when its anchor rotates.
+    if (material == 10 || material == 11) worldPosition = position;
 }

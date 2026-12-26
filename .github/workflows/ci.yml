@@ -17,6 +17,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Check Quest assets against the browser games
+        run: |
+          node tools/bake-mariencross.mjs --check
+          node tools/bake-fadenwache.mjs --check
+
       - name: Build and test host code
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -30,10 +35,15 @@ jobs:
             "ndk;27.0.12077973" "cmake;3.22.1"
           echo "glslc.dir=$ANDROID_HOME/ndk/27.0.12077973/shader-tools/linux-x86_64" > android/local.properties
 
-      - name: Build and verify debug APK
+      - name: Build and verify both Quest debug APKs
         run: |
-          ./android/gradlew --project-dir android --no-daemon :app:assembleDebug
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
-          python3 android/verify_apk.py "$apk" \
-            --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          ./android/gradlew --project-dir android --no-daemon \
+            :app:assembleFadenwacheDebug :app:assembleMarienCrossDebug
+          verify() {
+            local apk="android/app/build/outputs/apk/$2/debug/app-$2-debug.apk"
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+            python3 android/verify_apk.py "$apk" --game "$1" \
+              --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          }
+          verify fadenwache fadenwache
+          verify mariencross marienCross

@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
             throw std::logic_error("Short course asset accepted");
         } catch (const std::runtime_error&) {}
 
-        auto game = loadFirstGame(bytes, 45000);
+        auto game = loadMarienCross(bytes, 45000);
         require(game->scene().hud.title == "MARIEN-CROSS" && game->best() == 45000, "Game loads saved best");
         require(game->takeWorld().indices.size() == course.world.indices.size(), "Game exposes baked mesh");
         require(!game->cockpit().indices.empty(), "Game exposes bicycle mesh");

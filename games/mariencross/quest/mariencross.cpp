@@ -98,7 +98,7 @@ public:
     void suspend() override { ride_.suspend(); }
     uint32_t best() const override { return ride_.bestMs; }
 
-    Scene scene() const override {
+    Scene scene(bool hands) const override {
         const float lift = ride_.airHeight() * .52f;
         Scene scene;
         scene.eye = seat_ + Vec3{0, 1.65f + lift, 0};
@@ -117,12 +117,12 @@ public:
             scene.tapePoint = ride_.tornTape;
             scene.tapeTorn = 1;
         }
-        scene.hud = hud();
+        scene.hud = hud(hands);
         return scene;
     }
 
 private:
-    Hud hud() const {
+    Hud hud(bool hands) const {
         Hud result;
         const std::string tyres = std::string("TYRES: ") + tyreNames[static_cast<size_t>(ride_.tyres)];
         const char* courseName = ride_.practice ? "WEST HAIRPINS" : "FULL LAP";
@@ -130,7 +130,7 @@ private:
         switch (ride_.mode) {
         case Mode::ready:
             result.title = "MARIEN-CROSS";
-            result.status = std::string("B START  /  ") + courseName;
+            result.status = std::string(hands ? "R MIDDLE START / " : "B START  /  ") + courseName;
             showControls = true;
             break;
         case Mode::countdown:
@@ -140,13 +140,13 @@ private:
         case Mode::paused:
             result.title = "PAUSED";
             result.time = lapTime(ride_.time);
-            result.status = "B RESUME";
+            result.status = hands ? "PINCH RIGHT MIDDLE TO RESUME" : "B RESUME";
             showControls = true;
             break;
         case Mode::finished:
             result.title = ride_.practice ? "WEST SPLIT COMPLETE" : "LAP COMPLETE";
             result.time = lapTime(ride_.practice ? ride_.split : ride_.time);
-            result.status = "B RIDE AGAIN";
+            result.status = hands ? "R MIDDLE RIDE AGAIN" : "B RIDE AGAIN";
             showControls = true;
             break;
         case Mode::racing: {
@@ -169,10 +169,12 @@ private:
         }
 
         if (showControls) {
-            result.details[0] = "LEFT STICK STEER  /  R PEDAL  /  L BRAKE";
-            result.details[1] = "A HOP  /  HOLD X RUN  /  RIGHT STICK RECENTER";
+            result.details[0] = hands ? "TILT HANDS / R INDEX PEDAL / L INDEX BRAKE" :
+                                        "LEFT STICK STEER  /  R PEDAL  /  L BRAKE";
+            result.details[1] = hands ? "L RING HOP / L MIDDLE RUN / R LITTLE RECENTER" :
+                                        "A HOP  /  HOLD X RUN  /  RIGHT STICK RECENTER";
             if (ride_.mode != Mode::paused) {
-                result.details[2] = "LEFT STICK CLICK COURSE  /  Y " + tyres;
+                result.details[2] = (hands ? "L LITTLE COURSE / L RING " : "LEFT STICK CLICK COURSE  /  Y ") + tyres;
                 if (ride_.bestMs > 0) result.details[3] = "BEST LAP " + lapTime(ride_.bestMs / 1000.f);
                 result.details[4] = "GEOBASIS-DE/LGB  /  OPENSTREETMAP.ORG/COPYRIGHT";
             }
@@ -187,7 +189,7 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Game> loadFirstGame(std::span<const uint8_t> data, uint32_t bestMs) {
+std::unique_ptr<Game> loadMarienCross(std::span<const uint8_t> data, uint32_t bestMs) {
     return std::make_unique<MarienCross>(data, bestMs);
 }
 

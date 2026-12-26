@@ -1,13 +1,21 @@
 import {createHash} from 'node:crypto';
 import {mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 
-const [source, output] = process.argv.slice(2);
-if (!source || !output) {
-  console.error('Usage: node tools/bake-mariencross.mjs SOURCE.html COURSE.mcx');
+const args = process.argv.slice(2);
+const check = args.includes('--check');
+const paths = args.filter(arg => arg !== '--check');
+if ((paths.length !== 0 && paths.length !== 2) || paths.some(path => path.startsWith('-'))) {
+  console.error('Usage: node tools/bake-mariencross.mjs [--check] [SOURCE.html COURSE.mcx]');
   process.exit(2);
 }
+const game = new URL('../games/mariencross/', import.meta.url);
+const [
+  source = fileURLToPath(new URL('browser/mariencross-spiel.html', game)),
+  output = fileURLToPath(new URL('quest/assets/mariencross.mcx', game)),
+] = paths;
 const html = readFileSync(source, 'utf8');
 const start = html.indexOf('<script>');
 const end = html.indexOf('const $=id=>document.getElementById(id);', start);
@@ -132,13 +140,17 @@ for (const {x, z, m, side} of data.gripPosts) {
   [-x * data.metres, -z * data.metres, m, side].forEach(flt);
 }
 if (p !== bytes.length) throw new Error('Internal course size mismatch');
-mkdirSync(dirname(output), {recursive: true});
-const temporary = output + '.' + process.pid + '.tmp';
-try {
-  writeFileSync(temporary, bytes, {flag: 'wx'});
-  renameSync(temporary, output);
-} finally {
-  rmSync(temporary, {force: true});
+if (check) {
+  if (!readFileSync(output).equals(bytes)) throw new Error('Rebake ' + output);
+} else {
+  mkdirSync(dirname(output), {recursive: true});
+  const temporary = output + '.' + process.pid + '.tmp';
+  try {
+    writeFileSync(temporary, bytes, {flag: 'wx'});
+    renameSync(temporary, output);
+  } finally {
+    rmSync(temporary, {force: true});
+  }
 }
 console.log(`${data.lengthM.toFixed(2)} m, ${data.obstacles.length} hurdles, ${data.gripPosts.length} grip posts, ${chunks.length} chunks`);
 console.log(`${vertices.length} vertices, ${indices.length / 3} triangles, ${bytes.length} bytes`);
