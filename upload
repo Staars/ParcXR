@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+if (( $# > 1 )); then
+    echo "Usage: ./upload [device-serial]" >&2
+    exit 2
+fi
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+if [[ -z "$sdk" && -f android/local.properties ]]; then
+    sdk=$(sed -n 's/^sdk.dir=//p' android/local.properties)
+fi
+adb=adb
+if [[ -n "$sdk" && -x "$sdk/platform-tools/adb" ]]; then
+    adb="$sdk/platform-tools/adb"
+elif ! command -v adb >/dev/null; then
+    echo "Set ANDROID_HOME to the Android SDK or put adb on PATH." >&2
+    exit 1
+fi
+
+serial=${1:-${ANDROID_SERIAL:-}}
+if [[ -z "$serial" ]]; then
+    devices=$("$adb" devices -l)
+    serial=$(awk '$2=="device" && /model:Quest/ {print $1}' <<< "$devices")
+    if [[ -z "$serial" || "$serial" == *$'\n'* ]]; then
+        echo "Connect and authorize one Quest or run ./upload SERIAL." >&2
+        echo "$devices" >&2
+        exit 1
+    fi
+fi
+target=("$adb" -s "$serial")
+model=$("${target[@]}" shell getprop ro.product.model)
+if [[ "$model" != Quest* ]]; then
+    echo "Expected a Quest headset, found $model." >&2
+    exit 1
+fi
+
+echo "Building Sharks vs Aliens for $model ($serial)"
+./android/gradlew --project-dir android :app:assembleSharksVsAliensDebug
+apk=android/app/build/outputs/apk/sharksVsAliens/debug/app-sharksVsAliens-debug.apk
+"${target[@]}" install -r "$apk"
+"${target[@]}" shell pm path org.questxhr.sharks | grep '^package:'
+echo "Installed Sharks vs Aliens on $model."

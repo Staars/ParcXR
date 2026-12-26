@@ -35,15 +35,16 @@ jobs:
             "ndk;27.0.12077973" "cmake;3.22.1"
           echo "glslc.dir=$ANDROID_HOME/ndk/27.0.12077973/shader-tools/linux-x86_64" > android/local.properties
 
-      - name: Build and verify both Quest debug APKs
+      - name: Build and verify all three Quest debug APKs
         run: |
           ./android/gradlew --project-dir android --no-daemon \
-            :app:assembleFadenwacheDebug :app:assembleMarienCrossDebug
+            :app:assembleSharksVsAliensDebug :app:assembleFadenwacheDebug :app:assembleMarienCrossDebug
           verify() {
             local apk="android/app/build/outputs/apk/$2/debug/app-$2-debug.apk"
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
             python3 android/verify_apk.py "$apk" --game "$1" \
               --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           }
+          verify sharks sharksVsAliens
           verify fadenwache fadenwache
           verify mariencross marienCross

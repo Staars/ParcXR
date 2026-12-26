@@ -4,6 +4,9 @@
 #include "passthrough.hpp"
 #include "recenter.hpp"
 #include "renderer.hpp"
+#ifdef QUESTXHR_SHARKS
+#include "hunt_audio.hpp"
+#endif
 
 #include <android/log.h>
 #include <android_native_app_glue.h>
@@ -20,6 +23,8 @@ constexpr auto stereo = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr auto opaque = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
 constexpr auto appView = View::QUESTXHR_APP_VIEW;
 constexpr bool defenseApp = appView == View::defense;
+constexpr bool sharksApp = appView == View::sharks;
+constexpr bool roomApp = defenseApp || sharksApp;
 
 template<typename T, typename Call>
 std::vector<T> enumerate(XrInstance instance, const char* what, Call call, const T& initial = {}) {
@@ -97,6 +102,11 @@ private:
     std::unique_ptr<Game> game_;
     spider_defense::Fadenwache defense_;
     std::vector<spider_defense::Instance> objects_;
+    sharks::Assets sea_;
+    std::unique_ptr<sharks::Sandbox> hunt_;
+#ifdef QUESTXHR_SHARKS
+    HuntAudio audio_;
+#endif
     Passthrough passthrough_;
     bool supportsRoom_{}, roomInterrupted_{}, roomWasReady_{};
     XrSpace room_{XR_NULL_HANDLE};
@@ -151,7 +161,7 @@ void XrApp::instance() {
     }
     touchPlus_ = has(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
     if (touchPlus_) enabled.push_back(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
-    supportsHands_ = has(XR_EXT_HAND_TRACKING_EXTENSION_NAME) && has(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
+    supportsHands_ = !sharksApp && has(XR_EXT_HAND_TRACKING_EXTENSION_NAME) && has(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
     if (supportsHands_) {
         enabled.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
         enabled.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
@@ -160,7 +170,7 @@ void XrApp::instance() {
     }
     userPresence_ = has(XR_EXT_USER_PRESENCE_EXTENSION_NAME);
     if (userPresence_) enabled.push_back(XR_EXT_USER_PRESENCE_EXTENSION_NAME);
-    if constexpr (defenseApp) {
+    if constexpr (roomApp) {
         supportsRoom_ = has(XR_FB_PASSTHROUGH_EXTENSION_NAME);
         if (supportsRoom_) enabled.push_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
     }
@@ -229,7 +239,13 @@ void XrApp::initialize() {
     setupSwapchain();
 
     auto* assets = activity_->assetManager;
-    if constexpr (defenseApp) {
+    if constexpr (sharksApp) {
+        graphics_.uploadSharks(assets,sea_.load(readAsset(assets,"sharks.sva")));
+        hunt_ = std::make_unique<sharks::Sandbox>(sea_,std::random_device{}());
+#ifdef QUESTXHR_SHARKS
+        audio_.start(sea_);
+#endif
+    } else if constexpr (defenseApp) {
         graphics_.uploadDefense(spider_defense::makeAtlas(readAsset(assets, spider_defense::hallAsset)));
     } else {
         savedRecord_ = readRecord();
@@ -284,7 +300,12 @@ void XrApp::setupSwapchain() {
 }
 
 void XrApp::pause() {
-    if constexpr (defenseApp) defense_.suspend();
+    if constexpr (sharksApp) {
+        if (hunt_) hunt_->suspend();
+#ifdef QUESTXHR_SHARKS
+        audio_.silence();
+#endif
+    } else if constexpr (defenseApp) defense_.suspend();
     else if (game_) game_->suspend();
     actions_.disarm();
     gestures_.reset();
@@ -294,7 +315,7 @@ void XrApp::pause() {
 void XrApp::startRoom() {
     roomInterrupted_ = false;
     if (room_) passthrough_.start(instance_, session_);
-    else __android_log_print(ANDROID_LOG_WARN, logTag, "Fadenwache needs passthrough and floor tracking");
+    else __android_log_print(ANDROID_LOG_WARN, logTag, "%s needs passthrough and floor tracking", QUESTXHR_APP_NAME);
 }
 
 bool XrApp::events() {
@@ -322,10 +343,10 @@ bool XrApp::events() {
                 if (started == XR_SESSION_LOSS_PENDING) return false;
                 checkXr(instance_, started, "xrBeginSession");
                 running_ = true;
-                if constexpr (defenseApp) startRoom();
+                if constexpr (roomApp) startRoom();
             }
             if (update.state == XR_SESSION_STATE_STOPPING && running_) {
-                if constexpr (defenseApp) passthrough_.stop();
+                if constexpr (roomApp) passthrough_.stop();
                 const auto stopped = xrEndSession(session_);
                 if (stopped == XR_SESSION_LOSS_PENDING) return false;
                 checkXr(instance_, stopped, "xrEndSession");
@@ -340,7 +361,7 @@ bool XrApp::events() {
         case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING: {
             const auto& update = reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event);
             if (update.session != session_) break;
-            if constexpr (defenseApp) {
+            if constexpr (roomApp) {
                 if (update.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_STAGE)
                     roomChanges_.schedule(update.changeTime);
             } else if (update.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
@@ -349,7 +370,7 @@ bool XrApp::events() {
             break;
         }
         case XR_TYPE_EVENT_DATA_PASSTHROUGH_STATE_CHANGED_FB: {
-            if constexpr (defenseApp) {
+            if constexpr (roomApp) {
                 const auto& update = reinterpret_cast<const XrEventDataPassthroughStateChangedFB&>(event);
                 if (!running_) break;
                 if (update.flags & XR_PASSTHROUGH_STATE_CHANGED_NON_RECOVERABLE_ERROR_BIT_FB) {
@@ -376,6 +397,7 @@ bool XrApp::events() {
             break;
         }
         case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED:
+            if constexpr (sharksApp) pause();
             actions_.disarm();
             gestures_.reset();
             break;
@@ -416,7 +438,7 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
                           bool& roomFrame) {
     const auto time = frame.predictedDisplayTime;
     Camera camera{};
-    roomFrame = defenseApp && passthrough_.active() && !roomInterrupted_;
+    roomFrame = roomApp && passthrough_.active() && !roomInterrupted_;
     auto space = roomFrame ? room_ : local_;
     auto tracking = locate(time, space, roomFrame, camera);
     if (roomFrame && tracking == TrackingResult::unavailable) {
@@ -430,7 +452,7 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
         pause();
         return RenderResult::skipped;
     }
-    if constexpr (defenseApp) {
+    if constexpr (roomApp) {
         // Keep hand input available on the recovery screen. Disarm commands
         // when crossing between room and local space.
         if (roomFrame != roomWasReady_) {
@@ -439,7 +461,8 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
         }
         if (roomFrame && roomChanges_.update(time, false)) {
             // A new stage origin invalidates the old room placement.
-            defense_.reset();
+            if constexpr (sharksApp) hunt_->reset();
+            else defense_.reset();
             pause();
         }
     }
@@ -481,7 +504,7 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
                 const double elapsed = lastFrame_ > 0 ? (time - lastFrame_) * 1e-9 : 0.;
                 auto phase = spider_defense::Phase::setup;
                 if constexpr (defenseApp) phase = defense_.game().phase();
-                else if (!bothHands_) game_->suspend();
+                else if (game_ && !bothHands_) game_->suspend();
                 const auto mapped = gestures_.sample(elapsed, samples, phase);
                 quitProgress = mapped.quitProgress;
                 if (quitProgress >= 1) return RenderResult::quit;
@@ -491,7 +514,7 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
         }
     }
 
-    if constexpr (!defenseApp) {
+    if constexpr (!roomApp) {
         if (recenter_.update(time, input.recenter)) {
             const auto& p = camera.head.position;
             origin_ = Vec3{p.x, p.y, p.z};
@@ -507,9 +530,19 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
         // Stop gameplay without resetting the pinch timer. A cancelled quit
         // leaves an active ride or wave paused.
         if constexpr (defenseApp) defense_.suspend();
-        else game_->suspend();
-    } else if (canPlay && (!defenseApp || roomFrame)) {
-        if constexpr (defenseApp) {
+        else if (game_) game_->suspend();
+    } else if (canPlay && (!roomApp || roomFrame)) {
+        if constexpr (sharksApp) {
+            const auto& p = camera.head.position;
+            auto& hunt = actions_.hunt;
+            hunt.head = {p.x,p.y,p.z};
+            const auto pose = poseMatrix(camera.head);
+            hunt.forward = {-pose[2][0],0,-pose[2][2]};
+            hunt_->advance(seconds,hunt);
+#ifdef QUESTXHR_SHARKS
+            audio_.play(hunt_->cues());
+#endif
+        } else if constexpr (defenseApp) {
             const auto& p = camera.head.position;
             controls.head = {p.x, p.y, p.z};
             const auto pose = poseMatrix(camera.head);
@@ -540,14 +573,21 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
     }
     try {
         Scene scene{};
-        if constexpr (defenseApp) {
+        if constexpr (roomApp) {
             if (roomFrame) {
-                scene.hud = defense_.hud(usingHands_);
-                defense_.draw(objects_);
+                if constexpr (sharksApp) {
+                    scene.hud = hunt_->hud();
+                    hunt_->draw(graphics_.ocean);
+                } else {
+                    scene.hud = defense_.hud(usingHands_);
+                    defense_.draw(objects_);
+                }
             } else {
                 objects_.clear();
+                graphics_.ocean.draws.clear();
+                graphics_.ocean.palette.clear();
                 scene.hud.style = Hud::Style::manor;
-                scene.hud.title = "FADENWACHE";
+                scene.hud.title = sharksApp ? "SHARKS VS ALIENS" : "FADENWACHE";
                 scene.hud.status = "CHECK PASSTHROUGH AND FLOOR TRACKING";
                 scene.hud.details[0] = passthrough_.active() ? "RETURN TO YOUR QUEST PLAY AREA" :
                                                               "SET UP YOUR BOUNDARY AND REOPEN THE APP";
@@ -555,7 +595,7 @@ RenderResult XrApp::render(const XrFrameState& frame, bool canPlay,
         } else {
             scene = game_->scene(usingHands_);
         }
-        if (usingHands_ && !bothHands_ && (!defenseApp || roomFrame))
+        if (usingHands_ && !bothHands_ && (!roomApp || roomFrame))
             scene.hud.status = "SHOW BOTH OPEN HANDS";
         if (usingHands_) showHandQuit(scene.hud, quitProgress);
         graphics_.render(image, camera, scene, appView, objects_);

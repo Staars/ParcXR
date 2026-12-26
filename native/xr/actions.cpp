@@ -31,22 +31,35 @@ void Actions::initialize(XrInstance instance, XrSession session, bool touchPlus)
         {XR_ACTION_TYPE_BOOLEAN_INPUT, "recenter", "Recenter riding pose", "/user/hand/right/input/thumbstick/click"},
         {XR_ACTION_TYPE_POSE_INPUT, "left_aim", "Place defenses", "/user/hand/left/input/aim/pose"},
         {XR_ACTION_TYPE_POSE_INPUT, "right_aim", "Aim pulse", "/user/hand/right/input/aim/pose"},
+        {XR_ACTION_TYPE_POSE_INPUT, "right_grip", "Hold pistol", "/user/hand/right/input/grip/pose"},
+        {XR_ACTION_TYPE_FLOAT_INPUT, "reload", "Reload", "/user/hand/right/input/squeeze/value"},
     };
     static_assert(std::size(definitions) == count);
     std::array<XrActionSuggestedBinding, count> bindings{};
+    uint32_t used = 0;
     for (size_t i = 0; i < bindings.size(); ++i) {
-        const auto& binding = definitions[i];
+        auto binding = definitions[i];
+#ifdef QUESTXHR_SHARKS
+        if (i==pedal) binding.label = "Fire disc";
+        else if (i==brake) binding.label = "Direct shark";
+        else if (i==tyres) binding.label = "Next shark";
+        else if (i==leftAim) binding.label = "Aim shark";
+        else if (i==rightAim) binding.label = "Aim pistol";
+        else if (i!=rightGrip && i!=squeeze) continue;
+#else
+        if (i==rightGrip || i==squeeze) continue;
+#endif
         XrActionCreateInfo action{.type = XR_TYPE_ACTION_CREATE_INFO, .actionType = binding.type};
         std::snprintf(action.actionName, sizeof(action.actionName), "%s", binding.name);
         std::snprintf(action.localizedActionName, sizeof(action.localizedActionName), "%s", binding.label);
         checkXr(instance, xrCreateAction(set_, &action, &actions_[i]), "xrCreateAction");
-        bindings[i].action = actions_[i];
-        checkXr(instance, xrStringToPath(instance, binding.path, &bindings[i].binding), "xrStringToPath (input)");
+        bindings[used].action = actions_[i];
+        checkXr(instance, xrStringToPath(instance, binding.path, &bindings[used++].binding), "xrStringToPath (input)");
     }
     const auto suggest = [&](const char* path) {
         XrInteractionProfileSuggestedBinding profile{
             .type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
-            .countSuggestedBindings = static_cast<uint32_t>(bindings.size()),
+            .countSuggestedBindings = used,
             .suggestedBindings = bindings.data(),
         };
         checkXr(instance, xrStringToPath(instance, path, &profile.interactionProfile), "xrStringToPath (profile)");
@@ -63,6 +76,7 @@ void Actions::initialize(XrInstance instance, XrSession session, bool touchPlus)
     };
     checkXr(instance, xrAttachSessionActionSets(session, &attach), "xrAttachSessionActionSets");
     for (size_t i = 0; i < aim_.size(); ++i) {
+        if (!actions_[leftAim+i]) continue;
         const XrActionSpaceCreateInfo space{
             .type = XR_TYPE_ACTION_SPACE_CREATE_INFO, .action = actions_[leftAim + i],
             .poseInActionSpace = {.orientation = {.w = 1}},
@@ -118,6 +132,15 @@ XrResult Actions::poll(XrInstance instance, XrSession session, XrSpace room, XrT
         held[action] = armed_[action] && state.currentState;
         return held[action] && state.changedSinceLastSync;
     };
+#ifdef QUESTXHR_SHARKS
+    hunt = {};
+    hunt.command = analog(brake);
+    hunt.fire = analog(pedal);
+    hunt.squeeze = analog(squeeze);
+    hunt.cycle = button(tyres);
+    Input sampled{};
+    (void)controls;
+#else
     const auto stick = get(steer, xrGetActionStateVector2f,
                            XrActionStateVector2f{.type = XR_TYPE_ACTION_STATE_VECTOR2F}, "xrGetActionStateVector2f");
     constexpr float deadZone = .15f;
@@ -134,8 +157,10 @@ XrResult Actions::poll(XrInstance instance, XrSession session, XrSpace room, XrT
     controls.y = sampled.changeTyres;
     controls.leftTrigger = sampled.brake;
     controls.rightTrigger = sampled.pedal;
+#endif
     if (room != XR_NULL_HANDLE) {
         for (size_t i = 0; i < aim_.size(); ++i) {
+            if (!aim_[i]) continue;
             const auto pose = get(static_cast<Action>(leftAim + i), xrGetActionStatePose,
                 XrActionStatePose{.type = XR_TYPE_ACTION_STATE_POSE}, "xrGetActionStatePose");
             if (result != XR_SUCCESS || !pose.isActive) continue;
@@ -145,8 +170,21 @@ XrResult Actions::poll(XrInstance instance, XrSession session, XrSpace room, XrT
             constexpr auto valid = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
             if (result != XR_SUCCESS || (location.locationFlags & valid) != valid) continue;
             const auto m = poseMatrix(location.pose);
+#ifdef QUESTXHR_SHARKS
+            constexpr auto tracked = XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+            if ((location.locationFlags & tracked)!=tracked) continue;
+            if (i==2) {
+                // Use the physical grip for the handle and the Touch aim axis for the barrel.
+                hunt.right.origin = {m[3][0],m[3][1],m[3][2]};
+                continue;
+            }
+            auto& ray = i==0 ? hunt.left : hunt.right;
+            ray = {{m[3][0],m[3][1],m[3][2]}, {-m[2][0],-m[2][1],-m[2][2]},
+                   {m[1][0],m[1][1],m[1][2]}, true};
+#else
             auto& ray = i == 0 ? controls.left : controls.right;
             ray = {{m[3][0], m[3][1], m[3][2]}, {-m[2][0], -m[2][1], -m[2][2]}, true};
+#endif
         }
     }
     if (result == XR_SUCCESS) input = sampled;

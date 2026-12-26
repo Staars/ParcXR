@@ -48,8 +48,13 @@ Renderer::~Renderer() {
         for (auto& frame : frames_) {
             freeBuffer(frame.uniforms);
             freeBuffer(frame.hud);
+            freeBuffer(frame.bones);
             if (frame.finished) vkDestroyFence(device_, frame.finished, nullptr);
         }
+        if (sampler_) vkDestroySampler(device_, sampler_, nullptr);
+        if (skinView_) vkDestroyImageView(device_, skinView_, nullptr);
+        if (skins_) vkDestroyImage(device_, skins_, nullptr);
+        if (skinMemory_) vkFreeMemory(device_, skinMemory_, nullptr);
         if (layout_) vkDestroyPipelineLayout(device_, layout_, nullptr);
         if (descriptorPool_) vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
         if (descriptors_) vkDestroyDescriptorSetLayout(device_, descriptors_, nullptr);
@@ -70,7 +75,7 @@ void Renderer::destroyTargets() noexcept {
     if (depthView_) vkDestroyImageView(device_, std::exchange(depthView_, {}), nullptr);
     if (depth_) vkDestroyImage(device_, std::exchange(depth_, {}), nullptr);
     if (depthMemory_) vkFreeMemory(device_, std::exchange(depthMemory_, {}), nullptr);
-    for (auto* pipeline : {&coursePipeline_, &skyPipeline_, &hudPipeline_}) {
+    for (auto* pipeline : {&coursePipeline_, &skyPipeline_, &hudPipeline_, &swimPipeline_, &translucentPipeline_}) {
         if (*pipeline) vkDestroyPipeline(device_, std::exchange(*pipeline, {}), nullptr);
     }
     if (pass_) vkDestroyRenderPass(device_, std::exchange(pass_, {}), nullptr);
@@ -118,12 +123,18 @@ void Renderer::makeFrames() {
         .queueFamilyIndex = queueFamily_,
     };
     checkVk(vkCreateCommandPool(device_, &pool, nullptr, &commands_), "vkCreateCommandPool");
-    const VkDescriptorSetLayoutBinding uniform{
+    const VkDescriptorSetLayoutBinding bindings[]{{
         .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 1,
         .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+    },
+#ifdef QUESTXHR_SHARKS
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+#endif
     };
     const VkDescriptorSetLayoutCreateInfo descriptors{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &uniform,
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = std::size(bindings), .pBindings = bindings,
     };
     checkVk(vkCreateDescriptorSetLayout(device_, &descriptors, nullptr, &descriptors_),
             "vkCreateDescriptorSetLayout");
@@ -133,12 +144,12 @@ void Renderer::makeFrames() {
         .setLayoutCount = 1, .pSetLayouts = &descriptors_, .pushConstantRangeCount = 1, .pPushConstantRanges = &object,
     };
     checkVk(vkCreatePipelineLayout(device_, &layout, nullptr, &layout_), "vkCreatePipelineLayout");
-    const VkDescriptorPoolSize uniformPool{
-        .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = static_cast<uint32_t>(frames_.size()),
-    };
+    std::array<VkDescriptorPoolSize, std::size(bindings)> sizes{};
+    for (size_t i=0; i<sizes.size(); ++i)
+        sizes[i] = {bindings[i].descriptorType, static_cast<uint32_t>(frames_.size())};
     const VkDescriptorPoolCreateInfo poolInfo{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = static_cast<uint32_t>(frames_.size()), .poolSizeCount = 1, .pPoolSizes = &uniformPool,
+        .maxSets = static_cast<uint32_t>(frames_.size()), .poolSizeCount = static_cast<uint32_t>(sizes.size()), .pPoolSizes = sizes.data(),
     };
     checkVk(vkCreateDescriptorPool(device_, &poolInfo, nullptr, &descriptorPool_), "vkCreateDescriptorPool");
     const VkDescriptorSetAllocateInfo descriptorAllocation{
@@ -272,12 +283,23 @@ VkPipeline Renderer::makePipeline(AAssetManager* assets, const char* name, bool 
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
             {1, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Vertex, color)},
         };
+        using V = sharks::SkinVertex;
+        const bool skinned = prefix == "shaders/ocean";
+        const VkVertexInputBindingDescription skinBinding{0, sizeof(V), VK_VERTEX_INPUT_RATE_VERTEX};
+        const VkVertexInputAttributeDescription skinAttributes[]{
+            {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(V,position)},
+            {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(V,normal)},
+            {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(V,u)},
+            {3, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(V,color)},
+            {4, 0, VK_FORMAT_R16G16_UINT, offsetof(V,joint)},
+            {5, 0, VK_FORMAT_R32_SFLOAT, offsetof(V,weight)},
+        };
         VkPipelineVertexInputStateCreateInfo inputs{.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         if (vertexInput) {
             inputs.vertexBindingDescriptionCount = 1;
-            inputs.pVertexBindingDescriptions = &binding;
-            inputs.vertexAttributeDescriptionCount = static_cast<uint32_t>(std::size(attributes));
-            inputs.pVertexAttributeDescriptions = attributes;
+            inputs.pVertexBindingDescriptions = skinned ? &skinBinding : &binding;
+            inputs.vertexAttributeDescriptionCount = skinned ? std::size(skinAttributes) : std::size(attributes);
+            inputs.pVertexAttributeDescriptions = skinned ? skinAttributes : attributes;
         }
         const VkPipelineInputAssemblyStateCreateInfo assembly{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
@@ -302,7 +324,7 @@ VkPipeline Renderer::makePipeline(AAssetManager* assets, const char* name, bool 
         };
         const VkPipelineDepthStencilStateCreateInfo depth{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-            .depthTestEnable = static_cast<VkBool32>(depthWrite || sky),
+            .depthTestEnable = static_cast<VkBool32>(depthWrite || sky || skinned),
             .depthWriteEnable = static_cast<VkBool32>(depthWrite),
             .depthCompareOp = sky ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_LESS,
         };
@@ -362,18 +384,22 @@ void Renderer::createTargets(AAssetManager* assets, std::span<const XrSwapchainI
 }
 
 void Renderer::uploadMesh(DrawMesh& target, const Mesh& mesh) {
-    if (mesh.vertices.empty() || mesh.indices.empty()) return;
-    const VkDeviceSize vertices = mesh.vertices.size() * sizeof(Vertex);
-    const VkDeviceSize indices = mesh.indices.size() * sizeof(uint32_t);
+    uploadGeometry(target, mesh.vertices.data(), mesh.vertices.size()*sizeof(Vertex), mesh.indices);
+}
+
+void Renderer::uploadGeometry(DrawMesh& target, const void* data, VkDeviceSize vertices,
+                              std::span<const uint32_t> elements) {
+    if (!vertices || elements.empty()) return;
+    const VkDeviceSize indices = elements.size_bytes();
     target.indexOffset = vertices;
-    target.indexCount = static_cast<uint32_t>(mesh.indices.size());
+    target.indexCount = static_cast<uint32_t>(elements.size());
     makeBuffer(target.buffer, vertices + indices, VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     Buffer staging;
     try {
         makeBuffer(staging, vertices + indices, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, coherent);
-        std::memcpy(staging.mapped, mesh.vertices.data(), vertices);
-        std::memcpy(static_cast<uint8_t*>(staging.mapped) + vertices, mesh.indices.data(), indices);
+        std::memcpy(staging.mapped, data, vertices);
+        std::memcpy(static_cast<uint8_t*>(staging.mapped) + vertices, elements.data(), indices);
         const auto cmd = frames_[0].command;
         checkVk(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer (upload)");
         const VkCommandBufferBeginInfo begin{
@@ -431,7 +457,7 @@ void Renderer::render(uint32_t image, const Camera& camera, const Scene& scene, 
                       std::span<const spider_defense::Instance> objects) {
     auto& frame = frames_[cursor_++ % frames_.size()];
     checkVk(vkWaitForFences(device_, 1, &frame.finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
-    const bool room = view == View::defense;
+    const bool room = view != View::race;
     const auto worldFromLocal = room ? Matrix::identity() :
         translation(scene.eye) * yaw(scene.heading - camera.originYaw) * translation(camera.origin * -1.f);
     const auto headFromLocal = inversePose(poseMatrix(camera.head));
@@ -448,6 +474,7 @@ void Renderer::render(uint32_t image, const Camera& camera, const Scene& scene, 
     }
     uniforms.tape = {scene.tapePoint.x, scene.tapePoint.y, scene.tapePoint.z, scene.tapeTorn};
     uniforms.pull = {scene.tapePull.x, scene.tapePull.y, scene.tapePull.z, 0};
+    if (view == View::sharks) uniforms.tape = {ocean.eye.x, ocean.eye.y, ocean.eye.z, ocean.time};
     std::memcpy(frame.uniforms.mapped, &uniforms, sizeof(uniforms));
     buildHud(scene.hud, hudVertices_);
     if (hudVertices_.size() > hudCapacity) throw std::runtime_error("HUD vertex limit exceeded");
@@ -468,7 +495,11 @@ void Renderer::render(uint32_t image, const Camera& camera, const Scene& scene, 
     vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &frame.descriptor, 0, nullptr);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, coursePipeline_);
-    if (room) {
+    if (view == View::sharks) {
+#ifdef QUESTXHR_SHARKS
+        drawSharks(frame, planes);
+#endif
+    } else if (room) {
         bindMesh(cmd, atlas_);
         for (const auto& object : objects) {
             const auto& range = models_.at(static_cast<size_t>(object.model));

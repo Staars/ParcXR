@@ -45,7 +45,7 @@ struct Hud {
     std::string status;
     std::array<std::string, 6> details{};
     float progress{-1.f};
-    enum class Style { race, manor, danger, clear } style{Style::race};
+    enum class Style { race, manor, danger, clear, ocean } style{Style::race};
 };
 
 struct Scene {

@@ -4,6 +4,19 @@ project(QuestXHR LANGUAGES CXX)
 add_subdirectory(native/game)
 include(CTest)
 if(BUILD_TESTING)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(shark_assets "${CMAKE_CURRENT_SOURCE_DIR}/assets/sharks")
+    file(GLOB shark_models CONFIGURE_DEPENDS "${shark_assets}/*.glb")
+    set(shark_pack "${CMAKE_CURRENT_BINARY_DIR}/sharks.sva")
+    add_custom_command(OUTPUT "${shark_pack}"
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/bake-sharks.py" "${shark_pack}"
+        DEPENDS tools/bake-sharks.py ${shark_models} "${shark_assets}/manifest.json"
+                "${shark_assets}/dash.wav" "${shark_assets}/bite.wav" "${shark_assets}/cry.wav"
+        VERBATIM)
+    add_executable(questxhr_sharks_test tests/sharks.cpp "${shark_pack}")
+    target_link_libraries(questxhr_sharks_test PRIVATE questxhr_game)
+    add_test(NAME sharks COMMAND questxhr_sharks_test "${shark_pack}")
+
     add_executable(questxhr_tests tests/mariencross.cpp)
     target_link_libraries(questxhr_tests PRIVATE questxhr_game)
     add_test(NAME mariencross COMMAND questxhr_tests

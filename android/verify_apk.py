@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import runpy
 import struct
 import subprocess
 import sys
@@ -17,6 +18,7 @@ ABI = "lib/arm64-v8a/"
 LIBRARIES = {ABI + path for path in ("libquestxhr.so", "libopenxr_loader.so", "libc++_shared.so")}
 GAMES_DIR = Path(__file__).resolve().parents[1] / "games"
 GAMES = {
+    "sharks": ("org.questxhr.sharks", "Sharks vs Aliens", {"sharks.sva"}),
     "mariencross": ("org.questxhr.app", "Marien-Cross", {"mariencross.mcx", "credits.txt"}),
     "fadenwache": ("org.questxhr.fadenwache", "Fadenwache", {"fadenwache.fwa"}),
 }
@@ -47,7 +49,10 @@ def verify_payload(apk, game):
                 elf = entry.read(20)
             require(elf[:6] == b"\x7fELF\x02\x01" and elf[18:20] == b"\xb7\x00",
                     f"Expected ELF64/AArch64 in {library}")
-        for pipeline in ("course", "sky", "hud"):
+        pipelines = ["course", "sky", "hud"]
+        if game == "sharks":
+            pipelines.append("ocean")
+        for pipeline in pipelines:
             for stage in ("vert", "frag"):
                 path = f"assets/shaders/{pipeline}.{stage}.spv"
                 with archive.open(path) as shader:
@@ -55,6 +60,10 @@ def verify_payload(apk, game):
         excluded = set.union(*(spec[2] for spec in GAMES.values())) - assets
         require(not any(f"assets/{asset}" in entries for asset in excluded), "APK contains another game's assets")
         for asset in sorted(assets):
+            if game == "sharks":
+                bake = runpy.run_path(str(GAMES_DIR.parent / "tools/bake-sharks.py"))["bake"]
+                require(archive.read("assets/sharks.sva") == bake(), "Pack differs from browser GLBs and effects")
+                continue
             path = GAMES_DIR / game / "quest" / "assets" / asset
             with archive.open("assets/" + asset) as packaged, path.open("rb") as source:
                 require(sha256(packaged) == sha256(source), f"Packaged {asset} differs from the checkout")
@@ -63,7 +72,7 @@ def verify_payload(apk, game):
             with archive.open(course) as entry:
                 magic, version, length = struct.unpack("<4sII", entry.read(12))
             require((magic, version, length) == (b"MCX1", 1, course.file_size), "Invalid packaged course")
-        else:
+        elif game == "fadenwache":
             atlas = archive.getinfo("assets/fadenwache.fwa")
             with archive.open(atlas) as entry:
                 magic, vertices, indices, models = struct.unpack("<4sIII", entry.read(16))
@@ -80,14 +89,21 @@ def verify_manifest(manifest, game):
     require("android.permission.INTERNET" not in permissions, "APK requests internet access")
     require("org.khronos.openxr.permission.OPENXR_SYSTEM" in permissions, "Missing OpenXR broker permission")
     passthrough = manifest.find(f"uses-feature[@{NAME}='com.oculus.feature.PASSTHROUGH']")
-    if game == "fadenwache":
+    if game == "sharks":
+        require(passthrough is not None and passthrough.get(ANDROID + "required") == "true",
+                "Missing required Sharks passthrough declaration")
+    elif game == "fadenwache":
         require(passthrough is not None and passthrough.get(ANDROID + "required") == "false",
                 "Missing optional Fadenwache passthrough declaration")
     else:
         require(passthrough is None, "Unexpected Marien-Cross passthrough declaration")
     hands = manifest.find(f"uses-feature[@{NAME}='oculus.software.handtracking']")
-    require(hands is not None and hands.get(ANDROID + "required") == "false"
-            and "com.oculus.permission.HAND_TRACKING" in permissions, "Missing optional Quest hand tracking")
+    if game == "sharks":
+        require(hands is None and "com.oculus.permission.HAND_TRACKING" not in permissions,
+                "Unexpected hand tracking in Touch-only sandbox")
+    else:
+        require(hands is not None and hands.get(ANDROID + "required") == "false"
+                and "com.oculus.permission.HAND_TRACKING" in permissions, "Missing optional Quest hand tracking")
     sdk = manifest.find("uses-sdk")
     require(sdk is not None and sdk.get(ANDROID + "minSdkVersion") == "32"
             and sdk.get(ANDROID + "targetSdkVersion") == "34", "Unexpected Android SDK levels")

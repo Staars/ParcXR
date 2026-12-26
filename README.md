@@ -8,19 +8,33 @@ npm start --prefix games/sharks-vs-aliens/browser
 ```
 
 Open the printed URL and select **Sharks vs Aliens**, then **Chomp demo** to start the hunt.
-See the [controls](games/sharks-vs-aliens/browser/README.md) and [Quest development plan](games/sharks-vs-aliens/browser/QUEST.md).
+See the [controls](games/sharks-vs-aliens/browser/README.md) and [Quest sandbox guide](games/sharks-vs-aliens/quest/README.md).
 Fadenwache and Marien-Cross also run directly from their standalone HTML files.
 
 | Game | Browser | Quest 3 | Gradle flavor |
 | --- | --- | --- | --- |
-| Sharks vs Aliens | [Browser simulator](games/sharks-vs-aliens/browser/) | Planned | — |
+| Sharks vs Aliens | [Browser simulator](games/sharks-vs-aliens/browser/) | [Native passthrough sandbox](games/sharks-vs-aliens/quest/) | `sharksVsAliens` |
 | Marien-Cross | [mariencross-spiel.html](games/mariencross/browser/mariencross-spiel.html) | [Native game and course](games/mariencross/quest/) | `marienCross` |
 | Fadenwache | [Fadenwache.html](games/fadenwache/browser/Fadenwache.html) | [Native game and models](games/fadenwache/quest/) | `fadenwache` |
 
 Fadenwache keeps the C++ simulation used by both versions in
-[`shared/`](games/fadenwache/shared/). Both Quest apps use the same Android
+[`shared/`](games/fadenwache/shared/). All three Quest apps use the same Android
 project, game interface in `native/game/`, OpenXR code in `native/xr/` and
 Vulkan shaders in `shaders/`.
+
+## Sharks vs Aliens on Quest 3
+
+Launch **Sharks vs Aliens** with Touch controllers and a tracked floor. The
+great white, bull shark and hammerhead swim around you in passthrough. Press
+**Y** to cycle between them. Point the left controller and click its index
+trigger once to swim there or twice to attack a diver. The left controller
+and its aim ray stay invisible. Fire the purple pistol with the right index
+trigger and squeeze the right grip to reload.
+
+A random diver joins every five seconds until 20 are swimming. Scuba divers
+take one bite. Armored and DPV divers take two, or three disc hits and one
+bite. Only sharks can finish a catch. See the [sandbox guide](games/sharks-vs-aliens/quest/README.md)
+for targeting, animation, build and headset checks.
 
 ## Play Fadenwache in a browser
 
@@ -180,7 +194,7 @@ Copy the entire repository, including the baked assets and Gradle wrapper.
 The host tests and APK build use the included assets. Only rebaking or
 checking the assets against the browser games requires Node.js.
 
-Use JDK 17, Python 3 for APK verification, and the Android SDK Command-Line Tools. Set `ANDROID_HOME` to the SDK location. With `sdkmanager` on `PATH`, install the pinned packages on the build machine. [Android SDK setup](https://developer.android.com/about/versions/17/setup-sdk) · [sdkmanager](https://developer.android.com/tools/sdkmanager)
+Use JDK 17, Python 3 for shark assets and APK verification, and the Android SDK Command-Line Tools. Set `ANDROID_HOME` to the SDK location. With `sdkmanager` on `PATH`, install the pinned packages on the build machine. [Android SDK setup](https://developer.android.com/about/versions/17/setup-sdk) · [sdkmanager](https://developer.android.com/tools/sdkmanager)
 
 ```sh
 sdkmanager --sdk_root="$ANDROID_HOME" --licenses
@@ -191,17 +205,20 @@ sdkmanager --sdk_root="$ANDROID_HOME" --install \
 
 In `android/local.properties`, set `glslc.dir` to the absolute directory containing the host's shader compiler in `$ANDROID_HOME/ndk/27.0.12077973/shader-tools/`. The NDK uses `darwin-x86_64` on macOS, `linux-x86_64` on Linux, and `windows-x86_64` on Windows. Use forward slashes in the property even on Windows. [AGP shader configuration](https://developer.android.com/build/releases/agp-9-0-0-release-notes)
 
-The wrapper pins Gradle 9.3.1 and the project pins AGP 9.1.1 and the Khronos OpenXR Android loader 1.1.54. A fresh build fetches the Gradle distribution and Maven dependencies. Both APKs target ARM64 with minSdk 32 and targetSdk 34. [Gradle checksums](https://gradle.org/release-checksums/) · [AGP compatibility](https://developer.android.com/build/releases/agp-9-1-0-release-notes) · [OpenXR loader release](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/tag/release-1.1.54)
+The wrapper pins Gradle 9.3.1 and the project pins AGP 9.1.1 and the Khronos OpenXR Android loader 1.1.54. A fresh build fetches the Gradle distribution and Maven dependencies. All three APKs target ARM64 with minSdk 32 and targetSdk 34. [Gradle checksums](https://gradle.org/release-checksums/) · [AGP compatibility](https://developer.android.com/build/releases/agp-9-1-0-release-notes) · [OpenXR loader release](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/tag/release-1.1.54)
 
 Build and verify from the QuestXHR folder. On Windows, use `android\gradlew.bat` and the SDK's `apkanalyzer.bat` and `apksigner.bat` executables.
 
 ```sh
 ./android/gradlew --project-dir android --no-daemon \
-  :app:assembleFadenwacheDebug :app:assembleMarienCrossDebug
+  :app:assembleSharksVsAliensDebug :app:assembleFadenwacheDebug :app:assembleMarienCrossDebug
+sharks_apk=android/app/build/outputs/apk/sharksVsAliens/debug/app-sharksVsAliens-debug.apk
 fadenwache_apk=android/app/build/outputs/apk/fadenwache/debug/app-fadenwache-debug.apk
 mariencross_apk=android/app/build/outputs/apk/marienCross/debug/app-marienCross-debug.apk
 apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
 apkanalyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+"$apksigner" verify --verbose "$sharks_apk"
+python3 android/verify_apk.py "$sharks_apk" --game sharks --apkanalyzer "$apkanalyzer"
 "$apksigner" verify --verbose "$fadenwache_apk"
 "$apksigner" verify --verbose "$mariencross_apk"
 python3 android/verify_apk.py "$fadenwache_apk" --game fadenwache --apkanalyzer "$apkanalyzer"
@@ -210,7 +227,7 @@ python3 android/verify_apk.py "$mariencross_apk" --game mariencross --apkanalyze
 
 ## Quest verification
 
-With the headset in developer mode and USB debugging authorized, install both APKs. Marien-Cross uses the existing `org.questxhr.app` package so an in-place update with the same signing key retains the saved lap record. Fadenwache uses `org.questxhr.fadenwache`.
+The commands below cover the two hand-tracking games. They require developer mode and authorized USB debugging. See the separate [Sharks vs Aliens headset checks](games/sharks-vs-aliens/quest/README.md#headset-checks). Marien-Cross uses the existing `org.questxhr.app` package so an in-place update with the same signing key retains the saved lap record. Fadenwache uses `org.questxhr.fadenwache`.
 
 ```sh
 adb="$ANDROID_HOME/platform-tools/adb"
@@ -227,15 +244,19 @@ adb="$ANDROID_HOME/platform-tools/adb"
 5. In each app, set down the controllers and open your right hand. Pinch your ring finger to your thumb, release halfway through the quit bar and verify the app stays open. Repeat for 2 seconds and verify that the app closes.
 6. Record the headset OS version, refresh rate, frame times, and missed frames during a ride before tuning render performance.
 
-Both debug APKs passed package verification. Quest hardware checks remain pending.
+All three debug APKs passed package verification. Quest hardware checks remain pending.
 
 ## Game and renderer
 
-The two Gradle flavors share the NativeActivity, OpenXR session and input code, and Vulkan renderer. Each builds a native entry point for its game and packages its own offline assets with the SPIR-V shaders. Vulkan 1.1 multiview draws both eyes in one render pass into a two-layer OpenXR swapchain. The renderer uploads indexed geometry to device-local buffers at startup and keeps three frame slots with per-slot fences. Marien-Cross culls course chunks against both eyes and uses a fixed 180 Hz simulation step.
+The three Gradle flavors share the NativeActivity, OpenXR session and input code, and Vulkan renderer. Each builds a native entry point for its game and packages its own offline assets with the SPIR-V shaders. Vulkan 1.1 multiview draws both eyes in one render pass into a two-layer OpenXR swapchain. The renderer uploads indexed geometry to device-local buffers at startup and keeps three frame slots with per-slot fences. Marien-Cross culls course chunks against both eyes and uses a fixed 180 Hz simulation step.
 
 ### Rebuild Quest assets from the browser games
 
-Each exporter reads the HTML in its game's `browser/` folder and writes to
+Gradle and the host tests run `tools/bake-sharks.py` automatically for
+Sharks vs Aliens. It reads the seven GLBs, manifest and short effects in
+`assets/sharks/`. The generated pack stays in the build directory.
+
+For Fadenwache and Marien-Cross, each exporter reads the HTML in its game's `browser/` folder and writes to
 the adjacent `quest/assets/` folder. Run the corresponding command after
 editing course geometry or models. Add `--check` to compare the generated
 bytes with the checked-in assets without writing files. CI checks both.
@@ -263,7 +284,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-The host test rides the real course from start to finish, clears all four hurdles, checks the west practice finish and timing, and exercises pause, crash recovery, hops, and left and right post grabs. With a local `glslc`, check the shaders independently of Gradle.
+The shark tests load the real pack and exercise Touch commands, moving jaw contact, armor, spawning, firing, stack motion and reload. The cycling test rides the real course from start to finish, clears all four hurdles, checks the west practice finish and timing, and exercises pause, crash recovery, hops, and left and right post grabs. With a local `glslc`, check the shaders independently of Gradle.
 
 ```sh
 mkdir -p build/spirv

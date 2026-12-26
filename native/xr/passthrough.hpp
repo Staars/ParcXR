@@ -6,7 +6,7 @@
 
 namespace questxhr::xr {
 
-// The passthrough layer exists while the Fadenwache session is running.
+// The passthrough layer exists while a room session is running.
 class Passthrough {
 public:
     bool start(XrInstance instance, XrSession session) {

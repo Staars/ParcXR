@@ -70,6 +70,12 @@ void text(std::vector<Vertex>& vertices, std::string_view word, float top, float
 
 void buildHud(const Hud& hud, std::vector<Vertex>& vertices) {
     vertices.clear();
+    if (hud.style == Hud::Style::ocean) {
+        const float width = .024f*float(hud.title.size())+.04f;
+        quad(vertices, -width, .96f, width, 1.065f, {9,32,49,185});
+        text(vertices, hud.title, 1.04f, .008f, {155,246,236,255});
+        return;
+    }
     const auto panel = hud.style == Hud::Style::race ? Color{21,33,28,228} : Color{27,18,40,227};
     const auto accent = hud.style == Hud::Style::danger ? Color{255,89,79,255} :
                         hud.style == Hud::Style::clear ? Color{87,255,170,255} :

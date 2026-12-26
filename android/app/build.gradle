@@ -38,6 +38,12 @@ android {
             manifestPlaceholders = [appLabel: 'Marien-Cross']
             externalNativeBuild.cmake.arguments '-DQUESTXHR_GAME=mariencross'
         }
+        sharksVsAliens {
+            dimension = 'game'
+            applicationId = 'org.questxhr.sharks'
+            manifestPlaceholders = [appLabel: 'Sharks vs Aliens']
+            externalNativeBuild.cmake.arguments '-DQUESTXHR_GAME=sharks'
+        }
         fadenwache {
             dimension = 'game'
             applicationId = 'org.questxhr.fadenwache'
@@ -70,10 +76,32 @@ android {
     sourceSets {
         main.shaders.setSrcDirs(['../../shaders'])
         marienCross.setRoot('../../games/mariencross/quest')
+        sharksVsAliens.setRoot('../../games/sharks-vs-aliens/quest')
         fadenwache.setRoot('../../games/fadenwache/quest')
     }
 }
 
 dependencies {
     implementation 'org.khronos.openxr:openxr_loader_for_android:1.1.54'
+}
+
+abstract class BakeSharks extends Exec {
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+}
+
+androidComponents {
+    onVariants(selector().withFlavor(new kotlin.Pair('game', 'sharksVsAliens'))) { variant ->
+        def bakeSharks = tasks.register("bake${variant.name.capitalize()}Assets", BakeSharks) {
+            inputs.file('../../tools/bake-sharks.py')
+            inputs.files(fileTree('../../assets/sharks') {
+                include '*.glb', 'manifest.json', 'dash.wav', 'bite.wav', 'cry.wav'
+            })
+            // AGP supplies a distinct generated assets directory for each variant.
+            doFirst {
+                commandLine 'python3', '../../tools/bake-sharks.py', outputDir.file('sharks.sva').get().asFile
+            }
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(bakeSharks) { it.outputDir }
+    }
 }
