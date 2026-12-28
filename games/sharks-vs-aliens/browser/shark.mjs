@@ -92,7 +92,9 @@ function pigmentation(species) {
       const offset = 4 * (i + j * width);
       for (let c = 0; c < 3; c++) {
         const back =
-          species === "bull"
+          species === "sawshark"
+            ? lerp([184, 159, 112][c], [99, 85, 65][c], dorsal)
+            : species === "bull"
             ? lerp([154, 148, 132][c], [82, 79, 71][c], dorsal)
             : species === "hammerhead"
               ? lerp([140, 157, 150][c], [68, 87, 86][c], dorsal)
@@ -129,11 +131,14 @@ export function bakeSkin(writer, species) {
 }
 
 export function makeShark(species) {
-  const bull = species === "bull",
+  const carpet = species === "wobbegong",
+    thresher = species === "thresher",
+    saw = species === "sawshark",
+    bull = species === "bull",
     hammer = species === "hammerhead";
-  const size = bull ? 0.65 : hammer ? 0.8 : 1;
-  const depth = hammer ? 0.69 : bull ? 1.06 : 1;
-  const beamScale = hammer ? 0.75 : bull ? 1.18 : 1;
+  const size = carpet ? 0.76 : thresher ? 0.73 : saw ? 0.62 : bull ? 0.65 : hammer ? 0.8 : 1;
+  const depth = carpet ? 0.43 : thresher ? 0.83 : saw ? 0.57 : hammer ? 0.69 : bull ? 1.06 : 1;
+  const beamScale = carpet ? 1.65 : thresher ? 0.82 : saw ? 0.72 : hammer ? 0.75 : bull ? 1.18 : 1;
   // Each head shares the jaw topology but differs in length and cross section.
   const snout = (x) =>
     x <= hinge
@@ -197,6 +202,15 @@ export function makeShark(species) {
     weight(spine.at(-1));
   }
   function vertex(x, y, z, color = null, skin = bind) {
+    if (carpet && color === null) {
+      // Broken saddles continue across the back and both cheeks.
+      const band = sin(10 * x + 1.7 * sin(z * 13) + 0.6 * cos(24 * y));
+      const spots = sin(37 * x + 11 * z) * cos(27 * z + 15 * y);
+      color = new T.Color(0x584732).lerp(new T.Color(0xb1945d),
+        smoothstep(band + 0.5 * spots, -0.5, 0.4));
+      color.lerp(new T.Color(0xefd59c), smoothstep(abs(spots), 0.65, 0.92));
+      color.lerp(new T.Color(0xead8b0), smoothstep(-y, 0.14, 0.29));
+    }
     vertices.push(...shape(x, y, z));
     colors.push(...new T.Color(color ?? 0xffffff).toArray());
     if (color === null) uv.push((x - left) / span, 0.5 - y / height);
@@ -418,7 +432,24 @@ export function makeShark(species) {
         vertex(point.x, point.y, point.z, iris);
       });
     }
-    if (hammer) {
+    if (carpet) {
+      eyeAt(face(crown[5], 0.37, s), 0.35, 0.062);
+      // Forked dermal tassels follow the curved lip around each cheek.
+      for (let k = 0; k < 13; k++) {
+        const t = (k + 0.5) / 13;
+        const [x, y, z] = face(crown[11], t, s);
+        const length = 0.12 + 0.055 * cos(k * 2.4);
+        for (const fork of [-1, 1]) {
+          patch(7, 7, false, (i, j, u, v) => {
+            const spread = fork * 0.038 * smoothstep(u, 0.36, 1);
+            const radius = 0.024 * (1 - u);
+            vertex(x + length * t * u + radius * cos(2 * PI * v) - spread * (1 - t),
+              y - 0.14 * u, z + s * (length * (1 - t) * u + spread * t) + radius * sin(2 * PI * v),
+              k % 2 ? 0xc3a369 : 0x846939);
+          });
+        }
+      }
+    } else if (hammer) {
       // Swept cephalofoil. Cross sections flatten out from the cheek to the
       // curved leading edge and thicken again around the lateral eye sockets.
       const foil = [
@@ -456,6 +487,38 @@ export function makeShark(species) {
       oval(face(crown[11], 0.66, s), 0.046, 0.011, 0.014, 0x2e3332, 0.63);
     }
   }
+  if (saw) {
+    // The rostrum belongs to the skull, independent of the animated lower jaw.
+    const widthAt = (t) => 0.205 - 0.144 * t;
+    patch(36, 24, true, (i, j, t, v) => {
+      const angle = 2 * PI * v;
+      const taper = sqrt(1 - smoothstep(t, 0.96, 1));
+      const color = new T.Color(0xe5d6b1).lerp(
+        new T.Color(0x826842), smoothstep(cos(angle), -0.5, 0.5),
+      );
+      vertex(1.86 + t * 1.86, -0.035 + (0.079 - t * 0.05) * cos(angle) * taper,
+        widthAt(t) * sin(angle) * taper, color);
+    });
+    for (const side of [-1, 1]) {
+      for (let k = 0; k < 27; k++) {
+        const t = 0.085 + k * 0.034;
+        const length = (k % 2 ? 0.076 : 0.135) * (1 - 0.33 * t);
+        patch(4, 8, side < 0, (i, j, u, v) => {
+          const angle = 2 * PI * v;
+          const radius = 0.023 * (1 - u);
+          vertex(1.86 + t * 1.86 + radius * cos(angle) - 0.029 * u * u,
+            -0.035 + radius * sin(angle),
+            side * (widthAt(t) - 0.012 + length * u), 0xffedc1);
+        });
+      }
+      patch(18, 8, false, (i, j, u, v) => {
+        const angle = 2 * PI * v;
+        const radius = 0.018 * (1 - u);
+        vertex(2.68 - 0.32 * u * u + radius * cos(angle),
+          -0.055 - 0.4 * u, side * (0.1 + 0.12 * u) + radius * sin(angle), 0xd7b984);
+      });
+    }
+  }
   // Airfoil cross sections. Rows specify span, leading and trailing edges,
   // thickness and (for paired fins) droop.
   function fin(profile, direction, paired = false, skin = bind) {
@@ -475,10 +538,11 @@ export function makeShark(species) {
           color.lerp(new T.Color(0xe4e1d3), 1 - smoothstep(u, 0.45, 0.83));
         if (!paired && direction < 0 && r < 0.6)
           color.lerp(new T.Color(0xdbdad1), 0.45 * (1 - u));
+        if (carpet) color.set(0x80663d).lerp(new T.Color(0xd8bc80), 0.5 + 0.48 * sin(17 * x + 12 * r));
         if (paired) {
           color.lerp(new T.Color(0x89979b), 0.73 * (1 - smoothstep(u, 0, 0.4)));
           const width =
-            r *
+            r * (carpet ? 0.56 : 1) *
             (1 - (bull ? 0.31 : hammer ? 0.25 : 0) * smoothstep(r, 0.38, 1.38));
           vertex(x, dip + h, width * direction, color, skin);
         } else vertex(x, r * direction, h, color, skin);
@@ -565,6 +629,11 @@ export function makeShark(species) {
   ];
   for (const s of [-1, 1]) {
     const lobe = flukes[s === 1 ? 0 : 1].map(([y, front, back, r]) => {
+      if (thresher && s > 0) {
+        const rise = Math.max(y, 0);
+        const sweep = 2.45 * rise + 0.5 * rise * rise;
+        return [y * 2.15, front - sweep, back - sweep - 0.18 * sin(PI * rise / 0.862), r];
+      }
       if (!bull && !hammer) return [y, front, back, r];
       const sweep = Math.max(0, y) * (s > 0 ? (hammer ? 0.74 : 0.46) : 0.21);
       const flare =
@@ -651,7 +720,7 @@ export function makeShark(species) {
     geo,
     new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.48 }),
   );
-  mesh.name = bull ? "BullShark" : hammer ? "Hammerhead" : "GreatWhite";
+  mesh.name = carpet ? "Wobbegong" : thresher ? "ThresherShark" : saw ? "SawShark" : bull ? "BullShark" : hammer ? "Hammerhead" : "GreatWhite";
   mesh.userData.bitePoint = shape(1.76, -0.153, 0);
   shark.add(mesh, body);
   shark.updateMatrixWorld(true);
@@ -697,6 +766,15 @@ export function makeShark(species) {
           q.x = 0.047 * sin(phase + side * 0.8) + side * 0.023 * sin(phase * 2);
           q.y = side * (0.024 + 0.022 * cos(phase));
         }
+        if (name === "Whip" && i >= 0) {
+          // A slow wind-up travels down the spine before the blade snaps overhead.
+          const delay = i * 0.017;
+          const wind = smoothstep(t, 0, 0.19) * (1 - smoothstep(t, 0.2 + delay, 0.395));
+          const snap = smoothstep(t, 0.19 + delay, 0.4) * (1 - smoothstep(t, 0.42 + delay, 0.82));
+          const recoil = sin(PI * smoothstep(t, 0.63 + delay, 1));
+          q.set(0, 0, [0.12, 0.08, 0.1, 0.14, 0.18, 0.22, 0.38][i] *
+            (wind + 0.36 * recoil) - [0.14, 0.08, 0.09, 0.13, 0.18, 0.21, 1.76][i] * snap);
+        }
         return new T.Quaternion().setFromEuler(q).toArray();
       });
       tracks.push(
@@ -715,6 +793,7 @@ export function makeShark(species) {
       ),
       motion("Dash", 1.3, 1.42),
       motion("Bite", 1, 0.97),
+      ...(thresher ? [motion("Whip", 1, 1)] : []),
     ],
   };
 }

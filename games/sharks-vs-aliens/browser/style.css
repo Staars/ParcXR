@@ -524,3 +524,217 @@ label input[type="range"] {
     width: 112px;
   }
 }
+
+#clips button[hidden] {
+  display: none;
+}
+.expedition,
+.film-controls {
+  display: flex;
+  gap: 8px;
+}
+.expedition {
+  margin-left: 14px;
+}
+.expedition button {
+  background: transparent;
+  border-color: #335161;
+}
+.expedition svg {
+  color: var(--accent);
+}
+dialog {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+#cinema {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  background: black;
+}
+#cinema canvas {
+  pointer-events: none;
+  cursor: default;
+  inset: 8% 0;
+  height: 84%;
+}
+#cinema::after {
+  content: "";
+  position: absolute;
+  inset: 8% 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse at center,
+      transparent 28%,
+      #00091360 65%,
+      #00060eb8
+    ),
+    linear-gradient(#0000 40%, #00081080);
+  box-shadow: inset 0 0 8vmin #0006;
+}
+.film-title {
+  color: white;
+  position: absolute;
+  top: 65%;
+  transform: translateY(-15%);
+  inset-inline: 0;
+  text-align: center;
+  text-shadow: 0 3px 22px #000;
+  z-index: 1;
+  opacity: 0;
+}
+.film-title strong {
+  font-size: min(8.9vw, 13svh);
+  line-height: 1;
+}
+.film-title span {
+  display: block;
+  padding-top: 1.6svh;
+  text-transform: uppercase;
+  letter-spacing: 0.54em;
+  font:
+    500 min(2.85vw, 3svh) ui-serif,
+    Georgia,
+    serif;
+  color: #e4c386;
+}
+.film-controls {
+  position: absolute;
+  z-index: 2;
+  bottom: 2%;
+  right: var(--pad);
+}
+.film-controls button {
+  background: #061523b3;
+}
+@media (max-width: 980px) {
+  header {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 8px;
+  }
+  .expedition {
+    margin-left: auto;
+  }
+  nav {
+    margin-left: 0;
+    width: 100%;
+  }
+  nav select {
+    flex: 1;
+  }
+}
+@media (max-width: 540px) {
+  .expedition {
+    gap: 4px;
+  }
+  .expedition button {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  .expedition svg {
+    display: none;
+  }
+  .fin {
+    display: none;
+  }
+  header {
+    gap: 6px;
+  }
+  strong {
+    font-size: clamp(15px, 4.6vw, 19px);
+  }
+}
+#cutscenes {
+  width: 131px;
+  color: var(--accent);
+  border-color: #335161;
+}
+#cinema:not(.reel) :is(#film-time, #film-pause, #film-name) {
+  display: none;
+}
+#cinema.reel canvas,
+#cinema.reel::after {
+  inset: 0;
+  margin: auto;
+  width: min(100vw, (100dvh - 108px) * 16 / 9);
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+#cinema.reel::after {
+  background: radial-gradient(
+    ellipse at center,
+    transparent 30%,
+    #00091319 61%,
+    #00060e98
+  );
+  box-shadow: inset 0 0 9vmin #0005;
+}
+#film-name {
+  position: absolute;
+  top: calc(50% - min(28.125vw, 50dvh - 54px) - 36px);
+  left: var(--pad);
+  color: #b3f3ed;
+  font:
+    650 13px ui-monospace,
+    monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.reel .film-controls {
+  align-items: center;
+  left: var(--pad);
+  bottom: calc(50% - min(28.125vw, 50dvh - 54px) - 46px);
+}
+.reel .film-controls button {
+  min-width: 72px;
+}
+#film-time {
+  flex: 1;
+  min-width: 30px;
+}
+@media (max-width: 1180px) {
+  header {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 8px;
+  }
+  .expedition {
+    margin-left: auto;
+  }
+  nav {
+    margin-left: 0;
+    width: 100%;
+  }
+  nav select {
+    flex: 1;
+  }
+}
+@media (max-width: 606px) {
+  .expedition {
+    width: 100%;
+    margin-left: 0;
+    justify-content: center;
+  }
+  .expedition button {
+    flex: 1;
+  }
+  #cutscenes {
+    font-size: 12px;
+    width: 108px;
+    padding-inline: 8px 26px;
+    background-position: right 8px center;
+  }
+  .reel .film-controls button {
+    padding-inline: 6px;
+    min-width: 56px;
+  }
+}

@@ -3,10 +3,18 @@
     "shark": "shark.glb",
     "bull": "bull.glb",
     "hammerhead": "hammerhead.glb",
+    "sawshark": "sawshark.glb",
+    "thresher": "thresher.glb",
+    "wobbegong": "wobbegong.glb",
     "diver": "diver.glb",
     "armored": "armored.glb",
     "dpv": "dpv.glb",
-    "pistol": "pistol.glb"
+    "pistol": "pistol.glb",
+    "moray": "moray.glb",
+    "electric": "electric.glb",
+    "scout": "scout.glb",
+    "carrier": "carrier.glb",
+    "station": "station.glb"
   },
   "audio": {
     "reef": "reef.wav",

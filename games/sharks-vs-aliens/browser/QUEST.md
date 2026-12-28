@@ -26,6 +26,14 @@ local tests and headset checklist. The sandbox uses floor-relative
 passthrough. Scanned room geometry, furniture occlusion, hand swapping
 and persistent progress remain future work.
 
+## Virtual screen
+
+The four browser cutscenes use a fixed 16∶9 camera and an external clock. In a Three.js host, create `makeCutscenes(lookup)` from [cutscenes.ts](cutscenes.ts) once. Pass a model lookup that returns the loaded GLB root and its map of animation actions. The player clones its actors and shares their geometry.
+
+Call `player.render(id, seconds, renderer, target)` once per frame with a 16∶9 `WebGLRenderTarget`. The IDs are `divers`, `launch`, `ambush` and `blackout`. Sample `target.texture` on an unlit quad in the stereo scene. Both eyes see the same movie. The render call restores the previous render target and XR setting. The host owns the render target, audio and playback controls. The 12-second clips start at either 0 seconds (launches) or 12 seconds (eel encounters) in `atlantis.mp3`.
+
+The native OpenXR sandbox uses a separate renderer. A native port will need a corresponding texture pass or a video playback path. Profile the result on Quest before choosing texture resolution and frame rate.
+
 ## Later decisions
 
 Target about 30 ocean missions playable in one real room. Explore additional scanned rooms and full VR later. Decide disc effects and ammunition colors after testing aiming. Slowing a DPV diver is a candidate. Harpoon behavior and the hammerhead-only submarine encounter are still open.

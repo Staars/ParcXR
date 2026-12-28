@@ -20,11 +20,18 @@ for (const [i, id] of diverIds.entries()) {
   divers[id] = { root: diver, clip: clips[0] };
   diverClips.push(...clips);
 }
-for (const id of ["shark", "bull", "hammerhead"]) {
+for (const id of [
+  "shark",
+  "bull",
+  "hammerhead",
+  "sawshark",
+  "thresher",
+  "wobbegong",
+]) {
   const { shark, clips } = makeShark(id);
   assert.deepEqual(
     clips.map((c) => c.name),
-    ["Swim", "Dash", "Bite"],
+    ["Swim", "Dash", "Bite", ...(id === "thresher" ? ["Whip"] : [])],
   );
   const fish = shark.getObjectByProperty("isSkinnedMesh", true);
   assert.equal(fish.skeleton.bones.length, 10);
@@ -232,3 +239,29 @@ assert(slots.every((slot, i) => slot === hunt.group.children[i]));
 console.log(
   "Hunt rotation, armor, DPV speed, interception, misses, trails, clouds, cap and resource reuse passed.",
 );
+
+hunt.start(37.4, 16);
+const target = visible()[0];
+const origin = target.position.clone();
+assert(!hunt.whip(new T.Vector3(0, 7, 0)));
+assert(hunt.whip(origin));
+step(3.9);
+assert(target.position.equals(origin));
+assert.equal(hunt.caught, 0);
+step(0.3);
+assert(!target.position.equals(origin));
+hunt.start(37.4, 16);
+const trap = new T.Group();
+hunt.arm(trap);
+const bottom = trap.position.y;
+const prey = visible()[0];
+trap.position.x = prey.position.x - 1.28;
+step(0.4);
+assert(trap.position.y > bottom + 0.6);
+assert.equal(hunt.caught, 0);
+step(0.7);
+assert.equal(hunt.caught, 1);
+assert(!prey.visible);
+assert(Math.abs(trap.position.y - bottom) < 0.001);
+hunt.stop();
+console.log("Tail stun, recovery, ambush and seabed return passed.");

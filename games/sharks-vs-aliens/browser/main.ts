@@ -6,6 +6,9 @@ import { Hunt, isDiver } from "./hunt";
 import { DiscPistol } from "./disc-pistol";
 import { Steering } from "./steering";
 import { environment } from "./room";
+import { mountMap } from "./world-map";
+import { sequences, type Sequence } from "./cutscenes";
+import { createIntro } from "./intro";
 
 type Cue = { time: number; sound: string };
 type Manifest = AudioManifest & {
@@ -16,6 +19,42 @@ const el = (id: string) => document.getElementById(id)!;
 const input = (id: string) => el(id) as HTMLInputElement;
 const hint = el("hint");
 const stage = el("stage");
+const chart = el("chart") as HTMLDialogElement;
+mountMap(chart);
+el("map").onclick = () => chart.showModal();
+// Distances to fit the vertical and horizontal spans, viewing direction
+// and offset of the model's visual centre relative to its animation pivot.
+type Framing = [
+  height: number,
+  width: number,
+  yaw: number,
+  tilt: number,
+  x?: number,
+  y?: number,
+];
+const framing: Record<string, Framing> = {
+  shark: [3.58, 6.4, 0.41, 0.066],
+  bull: [2.4, 4.29, 0.41, 0.066],
+  hammerhead: [3.22, 5.76, 0.75, 0.29],
+  sawshark: [3.37, 6.02, 0.41, 0.42, 0.35],
+  thresher: [4.4, 7.87, 0.41, 0.066, -1.04, 0.39],
+  wobbegong: [3.05, 5.44, 0.41, 0.54],
+  diver: [1.91, 3.01, 0.92, 0.19, -0.39],
+  armored: [2.38, 4.95, 0.32, 0.19, -0.12],
+  dpv: [2.38, 4.95, -0.23, 0.19],
+  moray: [2.68, 4.9, 0.22, 0.36, 0.16],
+  electric: [2.81, 5.2, 0.22, 0.35, 0.16],
+  scout: [4.85, 6.05, 0.52, 0.32],
+  carrier: [12.42, 21.3, 0.52, 0.23, 0.42, 0.52],
+  station: [21.35, 21.35, 0.19, 0.53, 0, -0.8],
+};
+const defenseClips: Record<string, string[]> = {
+  moray: ["Swim", "Snap"],
+  electric: ["Swim", "Shock"],
+  scout: ["Cruise"],
+  carrier: ["Cruise"],
+  station: ["Scan"],
+};
 const scene = new T.Scene();
 const camera = new T.PerspectiveCamera(42, 1, 0.02, 500);
 scene.add(camera);
@@ -52,6 +91,7 @@ function reset() {
   controls.touches.ONE = game ? T.TOUCH.PAN : T.TOUCH.ROTATE;
   if (game) {
     hunt.fit(playWidth / camera.aspect);
+    if ((el("model") as HTMLSelectElement).value === "wobbegong") room.setFloor(hunt.seabed, true);
     const distance = playWidth / (viewFactor * camera.aspect);
     controls.minDistance = distance * 0.32;
     controls.maxDistance = distance * 1.35;
@@ -64,30 +104,12 @@ function reset() {
   controls.maxDistance = 24;
   const id = (el("model") as HTMLSelectElement).value;
   if (id === "pistol") return viewPistol(0.28, 0.1, 1);
-  const scale = id === "bull" ? 0.67 : id === "hammerhead" ? 0.9 : 1;
-  const distance = isDiver(id)
-    ? id === "diver"
-      ? Math.max(1.91, 3.01 / camera.aspect)
-      : Math.max(2.38, 4.95 / camera.aspect)
-    : scale * Math.max(3.58, 6.4 / camera.aspect);
-  if (id === "diver") controls.target.set(-0.39, 0, 0);
-  if (id === "armored") controls.target.set(-0.12, 0, 0);
-  camera.position
-    .set(
-      id === "hammerhead"
-        ? 0.75
-        : id === "diver"
-          ? 0.92
-          : id === "dpv"
-            ? -0.23
-            : id === "armored"
-              ? 0.32
-              : 0.41,
-      id === "hammerhead" ? 0.29 : isDiver(id) ? 0.19 : 0.066,
-      1,
-    )
-    .setLength(distance)
-    .add(controls.target);
+  const [height, width, yaw, tilt, x = 0, y = 0] = framing[id];
+  const whipping = id === "thresher" && el("clips").querySelector("button.active")?.textContent === "Whip";
+  const distance = Math.max(whipping ? 7.6 : height, width / camera.aspect);
+  controls.maxDistance = Math.max(24, distance * 3);
+  controls.target.set(x, whipping ? 0.28 : y, 0);
+  camera.position.set(yaw, tilt, 1).setLength(distance).add(controls.target);
   controls.update();
 }
 new ResizeObserver(() => {
@@ -122,11 +144,12 @@ async function init() {
         animations.map((clip) => [clip.name, mixer.clipAction(clip)]),
       );
       const required =
-        id === "pistol"
+        defenseClips[id] ??
+        (id === "pistol"
           ? []
           : isDiver(id)
             ? ["Swim"]
-            : Object.keys(manifest.clips);
+            : Object.keys(manifest.clips));
       for (const name of required) {
         if (!actions.has(name)) throw Error("Missing " + name + " on " + id);
       }
@@ -136,6 +159,7 @@ async function init() {
         ? new Steering(root, scene)
         : undefined;
       const bitePoint = new T.Vector3();
+      let whipPoint: T.Vector3 | undefined;
       if (steering) {
         const mesh = root.getObjectByProperty("isSkinnedMesh", true)!;
         actions.get("Bite")!.play();
@@ -144,8 +168,20 @@ async function init() {
           .fromArray(mesh.userData.bitePoint)
           .applyQuaternion(root.getObjectByName("Body")!.quaternion);
         mixer.stopAllAction();
+        if (actions.has("Whip")) {
+          actions.get("Whip")!.play();
+          mixer.setTime(contact);
+          root.updateMatrixWorld(true);
+          const skin = mesh as T.SkinnedMesh;
+          const positions = skin.geometry.attributes.position;
+          let tip = 0;
+          for (let i = 1; i < positions.count; i++)
+            if (positions.getX(i) < positions.getX(tip)) tip = i;
+          whipPoint = skin.getVertexPosition(tip, new T.Vector3()).applyMatrix4(skin.matrixWorld);
+          mixer.stopAllAction();
+        }
       }
-      return { id, root, actions, mixer, steering, bitePoint };
+      return { id, root, actions, mixer, steering, bitePoint, whipPoint };
     }),
   );
   function asset(id: string) {
@@ -199,7 +235,7 @@ async function init() {
   let current = "Swim",
     elapsed = 0,
     playing = true;
-  let attack: { point: T.Vector3; runIn: number } | undefined;
+  let attack: { point: T.Vector3; runIn: number; clip: "Bite" | "Whip" } | undefined;
   const ray = new T.Raycaster();
   const duration = () => active.actions.get(current)!.getClip().duration;
   function transport() {
@@ -257,6 +293,17 @@ async function init() {
     transport();
   }
   function instructions() {
+    if (hunt.running && active.id === "wobbegong" && !pistol.model.visible && playing) {
+      hint.textContent = "Click or tap to place the wobbegong · Ambush triggers automatically";
+      return;
+    }
+    if (active.whipPoint && !pistol.model.visible && playing) {
+      hint.textContent = hunt.running
+        ? "Double-click or double-tap to whip · Repeat on a stunned diver to bite"
+        : "Double-click or double-tap to whip · Select Bite to preview a bite";
+      return;
+    }
+
     if (hunt.running) {
       if (pistol.model.visible) {
         const text = !playing
@@ -296,7 +343,7 @@ async function init() {
         ? "Click to swim   ·   Double-click to bite   ·   "
         : "") + "Drag to orbit   ·   Scroll to zoom";
   }
-  function inspect(name = "Swim") {
+  function inspect(name?: string) {
     if (hunt.running) {
       hunt.stop();
       pistol.reset();
@@ -311,6 +358,9 @@ async function init() {
     active.steering?.reset();
     active.mixer.stopAllAction();
     active = asset(model.value);
+    room.setFloor(
+      active.id === "station" ? -4.13 : active.id === "carrier" ? -1.62 : -1.38,
+    );
     if (active.steering) lastShark = active.id;
     for (const a of assets) a.root.visible = a === active;
     active.steering?.reset();
@@ -326,22 +376,27 @@ async function init() {
       "aria-label",
       inspectingPistol ? "Discs in magazine" : "Animation time",
     );
-    for (const [id, b] of buttons) b.disabled = !active.actions.has(id);
+    for (const [id, b] of buttons) b.hidden = !active.actions.has(id);
     instructions();
     if (inspectingPistol) {
       audio.silence();
       transport();
       return;
     }
-    select(name);
+    select(name ?? active.actions.keys().next().value!);
   }
-  for (const [name, cues] of Object.entries(manifest.clips)) {
+  const clipNames = new Set(assets.flatMap((a) => [...a.actions.keys()]));
+  for (const name of clipNames) {
+    const cues = manifest.clips[name] ?? [];
     for (const cue of cues)
       if (!manifest.audio[cue.sound])
         throw Error("Missing sound: " + cue.sound);
     const b = document.createElement("button");
     b.textContent = name;
-    b.onclick = () => inspect(name);
+    b.onclick = () => {
+      inspect(name);
+      if (active.whipPoint) reset();
+    };
     buttons.set(name, b);
     el("clips").append(b);
   }
@@ -367,6 +422,7 @@ async function init() {
     mesh.geometry.computeBoundingBox();
     playWidth = 8 * mesh.geometry.boundingBox!.getSize(new T.Vector3()).x;
     hunt.start(playWidth, playWidth / camera.aspect);
+    if (active.id === "wobbegong") hunt.arm(active.root);
     reset();
     hud.hidden = false;
     el("clips").hidden = true;
@@ -436,6 +492,10 @@ async function init() {
     );
     playing = true;
     const steering = active.steering;
+    if (hunt.running && active.id === "wobbegong") {
+      hunt.place(ray.ray);
+      return;
+    }
     if (event.detail === 2 || doubleTap) {
       const runIn = active.actions.get("Dash")!.getClip().duration;
       const tolerance = T.MathUtils.clamp(
@@ -443,19 +503,20 @@ async function init() {
         0.46,
         1.6,
       );
+      const whip = active.whipPoint && (!hunt.running || !hunt.isStunned(ray.ray, tolerance));
       const intercept = hunt.running
         ? hunt.aim(ray.ray, runIn + contact, tolerance)
         : undefined;
       const point = steering.engage(
         ray.ray,
         camera,
-        active.bitePoint,
+        whip ? active.whipPoint! : active.bitePoint,
         runIn,
         contact,
         intercept,
       );
       if (!point) return;
-      attack = { point, runIn };
+      attack = { point, runIn, clip: whip ? "Whip" : "Bite" };
       hint.textContent = "Closing in";
       select("Dash", !hunt.running);
     } else {
@@ -503,20 +564,55 @@ async function init() {
     }
     steering?.pose();
   }
+  const intro = createIntro(renderer, asset, (showMap) => {
+    controls.enabled = true;
+    renderer.domElement.style.opacity = "";
+    stage.append(renderer.domElement);
+    renderer.setSize(stage.clientWidth, stage.clientHeight, false);
+    if (showMap) chart.showModal();
+  });
+  const start = el("intro") as HTMLButtonElement;
+  start.disabled = false;
+  const chooser = el("cutscenes") as HTMLSelectElement;
+  for (const [id, title] of Object.entries(sequences))
+    chooser.add(new Option(title, id));
+  chooser.disabled = false;
+  start.onclick = () => screenFilm();
+  chooser.onchange = () => {
+    const reel = chooser.value as Sequence;
+    chooser.value = "";
+    screenFilm(reel);
+  };
+  function screenFilm(reel?: Sequence) {
+    audio.stopAll();
+    controls.enabled = false;
+    intro.start(Number(input("music").value), reel);
+  }
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const dt = T.MathUtils.clamp((now - last) / 1000, 0, 0.1);
     last = now;
+    if (chart.open || intro.render()) return;
     room.update(playing || !hunt.running ? dt : 0, camera);
     if (playing) {
       if (hunt.running) {
         hunt.advance(dt, cloudPixels());
         pistol.advance(dt, pointer);
       }
-      if (!attack) active.steering?.advance(dt, camera);
+      if (!attack && !(hunt.running && active.id === "wobbegong"))
+        active.steering?.advance(dt, camera);
       const previous = elapsed;
       elapsed += dt * (active.steering?.tempo ?? 1);
-      for (const cue of manifest.clips[current]) {
+      if (hunt.running && active.id === "wobbegong") {
+        const biteTime = hunt.ambushTime;
+        const clip = biteTime > 0 ? "Bite" : "Swim";
+        if (clip !== current) select(clip, false);
+        elapsed = biteTime;
+      }
+      if (hunt.running && attack && current === "Whip" && previous <= contact && elapsed > contact) {
+        if (hunt.whip(attack.point)) hint.textContent = "Stunned · Double-click again to bite";
+      }
+      for (const cue of manifest.clips[current] ?? []) {
         if (previous <= cue.time && elapsed > cue.time) {
           const result =
             hunt.running &&
@@ -532,8 +628,8 @@ async function init() {
       }
       if (elapsed >= duration()) {
         if (attack && current === "Dash") {
-          select("Bite", false);
-          hint.textContent = "Bite";
+          select(attack.clip, false);
+          hint.textContent = attack.clip === "Whip" ? "Tail whip" : "Bite";
         } else if (attack) {
           attack = undefined;
           active.steering!.reset(false);

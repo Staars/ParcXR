@@ -2,11 +2,21 @@
 
 From this directory use Node 22.12+ and run `npm ci`, then `npm run dev`. Open the printed local URL. `npm run build` type-checks and bundles the app and assets into dist for serving over HTTP.
 
-Choose **Great white**, **Bull shark** or **Hammerhead**. Click or tap to swim, including during a turn. A pale ring shows the destination. Double-click or double-tap anywhere in the water to target the orange ring with a dash and bite. The shark returns to Swim afterward. Drag to orbit and scroll or pinch to zoom. Reset view recenters the animal and camera. Open ocean shows moving caustics and particles. Studio has a one-meter grid.
+**Intro** plays a 24-second 3D sequence where a WeCube creator vibe-codes an invasion, 3D-prints three divers and sends them into the ocean toward Atlantis. The intro uses the Music slider level. Use **Mute** to silence the film or **Skip intro** to go straight to the map. Closing the map resumes the previous view.
+
+Use **Cutscenes** to open four independently playable 12-second scenes. Choose **Diver deployment** to watch the carrier release three divers or **Submarine launch** to follow two scouts out of the research station. In **Moray ambush**, the eel emerges from a dark hole in a rocky cleft, catches a fin and pulls the diver back inside. In **Electric eel strike**, the scout loses power, stops its propellers and sinks.
+
+Pause or drag the timeline to inspect a frame. At the end, press **Replay** to watch the scene again. **Close** or Escape returns to the previous model or hunt. The scenes use excerpts from the intro score at the Music slider level. See the [Quest handoff](QUEST.md#virtual-screen) for the rendering interface.
+
+Choose **Great white**, **Bull shark**, **Hammerhead**, **Saw shark**, **Thresher shark** or **Wobbegong**. Click or tap to swim, including during a turn. A pale ring shows the destination. Double-click or double-tap anywhere in the water to target the orange ring with a dash and bite. The shark returns to Swim afterward. Drag to orbit and scroll or pinch to zoom. Reset view recenters the animal and camera. Open ocean shows moving caustics and particles. Studio has a one-meter grid.
 
 Select **Scuba diver**, **Armored diver** or **DPV diver** for a full-size preview. The armored diver carries a harpoon and wears low-profile protective plates. The DPV diver has the same equipment and steers a diver propulsion vehicle with one hand. Neither harpoon fires. Pause, scrub or replay the selected motion.
 
 Select **Disc pistol** to inspect the purple toy. Drag to orbit, scroll or pinch to zoom, or use **Side**, **Rear** and **Top** for fixed views. **Reset view** restores the initial angle. The **Magazine** slider previews zero to ten rubber discs in the clear tube. The starting stack matches the seven visible discs in IMG_0453. Changing the slider only changes visibility. This inspection view is separate from the playable pistol in Chomp.
+
+Select **Thresher shark** and choose **Whip** to preview the overhead tail strike. In **Chomp demo**, double-click or double-tap a diver to stun them for four seconds. Yellow sparks mark a stunned diver. Repeat the attack during the stun to bite.
+
+Select **Wobbegong** and start **Chomp demo** to set an automatic ambush. Click or tap to move the resting shark along the seabed. When a diver passes above its jaws, the shark lunges, pulls the diver down and settles back into position. Armor absorbs the first attack.
 
 **Chomp demo** starts a continuous hunt with the last selected shark. The initial side view spans eight shark lengths. The **Control** buttons switch between **Shark** and **Pistol** without resetting the hunt, camera or magazine. Drag to pan, scroll or pinch to zoom, and use Reset view to return to the original framing.
 
@@ -23,9 +33,9 @@ Use Effects to adjust the dash, bite and cry. Each effect button previews the fu
 
 ## Shared assets
 
-The viewer serves `../../../assets/sharks` at the site root. The manifest maps model and audio IDs to relative filenames and animation names to cues in seconds from clip start. The demo uses Dash, Bite and Swim in order. The first Bite cue marks contact at 0.4 seconds. The scores map lists the music IDs and their display names. One HTML audio element streams the selected track on demand. Short effects are decoded in advance and scheduled on a shared Web Audio clock. A master compressor controls overlapping peaks. The audio files are stereo 48 kHz, 16-bit PCM WAV.
+The viewer serves `../../../assets/sharks` at the site root. The manifest maps model and audio IDs to relative filenames and animation names to cues in seconds from clip start. The demo uses Dash, Bite and Swim in order. The first Bite cue marks contact at 0.4 seconds. The scores map lists the music IDs and their display names. One HTML audio element streams the selected track on demand. Short effects are decoded in advance and scheduled on a shared Web Audio clock. A master compressor controls overlapping peaks. The manifest audio files are stereo 48 kHz, 16-bit PCM WAV. The film streams `atlantis.mp3` separately.
 
-Run `npm run models` to regenerate all seven GLBs. This overwrites the model files. Run `npm test` to check audio assets, relative hit and miss levels, clip loops, click projection, turns, retargeting and jaw contact. The swimming checks run at 30 and 90 simulation steps per second. The hunt checks cover spawn timing, variant rotation, armor, DPV speed, moving targets, misses, trail and cloud lifetimes, the swimmer cap and slot reuse. The pistol check loads the exported GLB to verify the acrylic material, stack clearance, independent disc colors and starting count. It also checks muzzle projection, stack movement, partial and full refills, hinge motion, input lockout and reset.
+Run `npm run models` to regenerate all 15 GLBs. This overwrites the model files. Run `npm test` to check audio assets, relative hit and miss levels, clip loops, click projection, turns, retargeting and jaw contact. The swimming checks run at 30 and 90 simulation steps per second. The hunt checks cover spawn timing, variant rotation, armor, DPV speed, moving targets, misses, trail and cloud lifetimes, the swimmer cap and slot reuse. The pistol check loads the exported GLB to verify the acrylic material, stack clearance, independent disc colors and starting count. It also checks muzzle projection, stack movement, partial and full refills, hinge motion, input lockout and reset.
 
 ## Quest integration notes
 
@@ -50,8 +60,14 @@ Browser steering adds bank and spine lag over the GLB pose. The click ray meets 
 
 Wounded divers share one draw call and a fixed ring buffer. The viewer samples their paths 15 times per second of play. A vertex shader uses each sample's position and time to drift and disperse the wisps. Pausing freezes the trails. Replay and Exit demo clear them.
 
-The native OpenXR sandbox shares these models. Headset profiling remains pending. Verify stereo frame time, texture memory and overdraw on the target device before choosing a final effects budget.
+The native OpenXR sandbox uses the original seven GLBs listed above. Headset profiling remains pending. Verify stereo frame time, texture memory and overdraw on the target device before choosing a final effects budget.
 
-## Future encounters
+## Tower defense previews
 
-The planned small submarine has a compact silhouette, a visible cockpit and side thrusters. Only a hammerhead strike can damage it. Attack input, damage values and encounter rules remain open. A future gameplay mechanic will let the disc pistol slow DPV divers. The submarine and slowdown are still planned.
+Select a model in the **Tower defense** group. The moray eel can **Swim** and **Snap**, while the electric eel can **Swim** and **Shock**. Both submarine sizes have spinning propellers in **Cruise**. The underwater research station rotates its scanner in **Scan**. Pause and scrub to inspect each motion. The GLBs include the moving parts and animations. The viewer adds reflections to the cockpit and observation domes.
+
+These are browser asset previews. Encounter rules, tower placement, waves, the hammerhead strike against the small submarine and a disc-pistol slowdown for DPV divers remain future work.
+
+## World map
+
+Open **World Map** to explore 30 fictional levels from Lantern Shelf to Atlantis. Choose any numbered waypoint or use the arrow buttons to inspect the route. On narrow screens, drag the chart to pan. This preview shows the level order and names. The coastline comes from Natural Earth via world-atlas, with attribution in land.svg.

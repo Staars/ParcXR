@@ -145,6 +145,10 @@ export async function setupAudio(
   }
   await Promise.all(pending);
   return {
+    stopAll() {
+      stream.pause();
+      mix?.silence();
+    },
     silence: () => mix?.silence(),
     cue: (id: string, caught = false) => mix?.cue(id, caught),
   };

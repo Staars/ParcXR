@@ -1,0 +1,88 @@
+#chart {
+  background: #051522;
+  color: #eefaff;
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+}
+.atlas {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.atlas-top,
+.atlas-info {
+  padding: 14px var(--pad);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.atlas-top strong,
+.atlas-info div {
+  margin-right: auto;
+}
+.atlas-info strong {
+  display: block;
+  white-space: normal;
+}
+.atlas-scroll {
+  overflow: auto;
+  background: radial-gradient(ellipse at 70% 50%, #0c3950, #051525 80%);
+  display: flex;
+}
+.atlas-sea {
+  position: relative;
+  margin: auto;
+  flex: none;
+  width: max(1150px, min(100vw, calc(200svh - 320px)));
+  aspect-ratio: 2;
+}
+.atlas-sea svg {
+  width: 100%;
+  display: block;
+}
+.atlas-sea button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  justify-content: center;
+  padding: 0;
+  width: 28px;
+  min-width: 0;
+  height: 28px;
+  border-radius: 50%;
+  font: bold 13px monospace;
+  color: #9af9ed;
+  border: 1px solid #69ebdb;
+  background: #062435;
+}
+.atlas-sea button:last-child {
+  color: #ffda80;
+  border-color: currentColor;
+  box-shadow: 0 0 22px #ffa542;
+}
+.atlas-sea button:is(:hover, [aria-pressed="true"]) {
+  background: #69ebdb;
+  color: #041622;
+  box-shadow:
+    0 0 0 5px #69ebdb42,
+    0 0 22px #69ebdb;
+  z-index: 1;
+}
+.atlas-sea button:last-child[aria-pressed="true"] {
+  background: #ffda80;
+}
+.atlas-info button {
+  font-size: 20px;
+  min-width: 44px;
+  justify-content: center;
+}
+.atlas-info button:disabled {
+  opacity: 0.4;
+}
+.atlas-info small {
+  display: block;
+  padding: 0;
+  margin: 0 0 4px;
+  border: none;
+}

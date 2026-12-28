@@ -151,6 +151,30 @@ export function environment(scene: T.Scene) {
   grid.position.y = -1.38;
   scene.background = new T.Color(0x10202e);
   scene.add(grid);
+  const seabed = new T.Group();
+  scene.add(seabed);
+  seabed.visible = false;
+  const sand = new T.MeshStandardMaterial({ color: 0x346676, roughness: 1 });
+  const shelf = new T.PlaneGeometry(90, 24, 180, 48).rotateX(-Math.PI / 2);
+  const coords = shelf.attributes.position;
+  for (let i = 0; i < coords.count; i++) {
+    const x = coords.getX(i), z = coords.getZ(i);
+    const ripple = 0.057 * Math.sin(2.6 * z + Math.sin(x)) + 0.036 * Math.cos(1.7 * x + z);
+    coords.setY(i, ripple - Math.max(0, z - 2) * 0.56);
+  }
+  shelf.computeVertexNormals();
+  seabed.add(new T.Mesh(shelf, sand));
+  const stone = new T.DodecahedronGeometry(1);
+  const basalt = new T.MeshStandardMaterial({ color: 0x153646, flatShading: true });
+  for (let i = 0; i < 95; i++) {
+    const rock = new T.Mesh(stone, basalt);
+    const r = 0.13 + 0.54 * Math.sin(i * 42) ** 4;
+    rock.position.set(0.52 * i - 24, 0, -2.4 - 1.7 * Math.cos(i * 5));
+    rock.scale.set(r * 1.5, r * 0.81, r);
+    rock.rotation.y = i * 0.9;
+    seabed.add(rock);
+  }
+  let ambush = false;
   const sky = new T.HemisphereLight();
   const key = new T.DirectionalLight();
   const rim = new T.DirectionalLight();
@@ -160,6 +184,7 @@ export function environment(scene: T.Scene) {
   function setOcean(enabled: boolean) {
     sea.visible = snow.visible = uniforms.ocean.value = enabled;
     grid.visible = !enabled;
+    seabed.visible = enabled && ambush;
     sky.color.set(enabled ? 0xc2ecff : 0xffffff);
     sky.groundColor.set(enabled ? 0x4e9cb5 : 0xbac7cd);
     sky.intensity = enabled ? 1.32 : 1.75;
@@ -173,9 +198,24 @@ export function environment(scene: T.Scene) {
     shark.traverse((node) => {
       if (node instanceof T.Mesh && !(node instanceof T.SkinnedMesh)) {
         const material: T.MeshStandardMaterial = node.material;
-        // Simulate two softbox reflections on the clear tube. Retain the
-        // opaque depth test so the cap, hinge and stack occlude its far wall.
-        if (node.name === "Acrylic") {
+        if (node.name.endsWith("_glass")) {
+          material.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              "#include <opaque_fragment>",
+              `
+              vec3 r = reflect(-normalize(vViewPosition), normal);
+              float sky = smoothstep(-.05, .26, r.y);
+              float edge = pow(1.-abs(dot(normal,normalize(vViewPosition))), 2.);
+              outgoingLight = mix(vec3(.002,.012,.034), vec3(.015,.24,.36), sky)
+                + vec3(.15,.64,.78) * edge + vec3(.9) * pow(max(0.,dot(r,normalize(vec3(.3,.6,.45)))),32.);
+              #include <opaque_fragment>`,
+            );
+          };
+        } else if (node.name.endsWith("_lamps")) {
+          material.emissive.set(0x1b2b29);
+        } else if (node.name === "Acrylic") {
+          // Simulate two softbox reflections on the clear tube. Retain the
+          // opaque depth test so the cap, hinge and stack occlude its far wall.
           material.depthWrite = false;
           material.onBeforeCompile = (shader) => {
             shader.fragmentShader = shader.fragmentShader.replace(
@@ -205,7 +245,9 @@ export function environment(scene: T.Scene) {
             );
           };
         } else {
-          material.emissive.copy(material.color).multiplyScalar(0.22);
+          if (!material.vertexColors && !material.emissive.getHex()) {
+            material.emissive.copy(material.color).multiplyScalar(0.22);
+          }
         }
         return;
       }
@@ -249,7 +291,14 @@ export function environment(scene: T.Scene) {
     });
   }
   return {
+    uniforms,
     setOcean,
+    setFloor(y: number, trap = false) {
+      ambush = trap;
+      seabed.visible = trap && sea.visible;
+      seabed.position.y = y;
+      grid.position.y = y;
+    },
     illuminate,
     update: (dt: number, camera: T.Camera) => {
       snow.position.copy(camera.position);

@@ -190,6 +190,8 @@ type Swimmer = {
   kind: DiverId;
   health: number;
   flash: number;
+  stunned: number;
+  sparks: T.Group;
   nextTrace: number;
   root: T.Object3D;
   mixer: T.AnimationMixer;
@@ -202,6 +204,52 @@ type Swimmer = {
 export class Hunt {
   readonly group = new T.Group();
   private pool: Swimmer[] = [];
+  private sparkShape = new T.OctahedronGeometry(0.081);
+  private sparkColor = new T.MeshBasicMaterial({ color: 0xffdc54 });
+  private trap?: T.Object3D;
+  private captive?: Swimmer;
+  private strikeStart = new T.Vector3();
+  private strikeEnd = new T.Vector3();
+  ambushTime = 0;
+  get seabed() {
+    return -this.height * 0.39;
+  }
+  arm(shark: T.Object3D) {
+    this.trap = shark;
+    shark.position.set(this.width * 0.18, this.seabed + 0.31, 0);
+    for (const s of this.pool) if (s.root.visible) this.pose(s);
+  }
+  place(ray: T.Ray) {
+    if (!this.trap || this.captive) return;
+    const point = ray.intersectPlane(water, new T.Vector3());
+    if (point) this.trap.position.x = T.MathUtils.clamp(point.x, -0.39 * this.width, 0.39 * this.width);
+  }
+  private ambush(dt: number, pixels: number) {
+    const shark = this.trap!;
+    const bed = this.seabed + 0.31;
+    const jawX = shark.position.x + 1.28;
+    if (!this.captive) {
+      shark.position.y = bed;
+      this.captive = this.pool.find(s => s.root.visible &&
+        Math.abs(s.root.position.x - jawX) < 0.91);
+      if (!this.captive) return;
+      this.strikeStart.copy(this.captive.root.position);
+      this.strikeEnd.set(jawX, bed + 0.13, 0);
+    }
+    const prey = this.captive;
+    this.ambushTime = Math.min(1, this.ambushTime + dt);
+    const t = this.ambushTime;
+    const pull = T.MathUtils.smoothstep(t, 0.4, 0.94);
+    const leap = T.MathUtils.smoothstep(t, 0, 0.4) * (1 - pull);
+    shark.position.y = bed + (this.strikeStart.y - bed - 0.13) * leap;
+    prey.root.position.lerpVectors(this.strikeStart, this.strikeEnd, pull);
+    prey.root.rotation.z = 0.64 * Math.sin(Math.PI * pull);
+    if (t >= 1) {
+      this.captive = undefined;
+      this.ambushTime = 0;
+      this.bite(this.strikeEnd, pixels);
+    }
+  }
   private clouds = [bloodCloud(), bloodCloud()];
   private trails = bloodTrails();
   private tracePosition = new T.Vector3();
@@ -247,6 +295,8 @@ export class Hunt {
     this.spawn();
   }
   stop() {
+    this.trap = this.captive = undefined;
+    this.ambushTime = 0;
     this.group.visible = false;
     this.pips.visible = false;
     this.trails.clear();
@@ -265,12 +315,24 @@ export class Hunt {
       const root = clone(model.root);
       const mixer = new T.AnimationMixer(root);
       mixer.clipAction(model.clip).play();
+      const sparks = new T.Group();
+      for (let i = 0; i < 3; i++) {
+        const angle = i * 2 * Math.PI / 3;
+        const spark = new T.Mesh(this.sparkShape, this.sparkColor);
+        spark.position.set(0.32 * Math.cos(angle), 0, 0.32 * Math.sin(angle));
+        spark.scale.y = 1.65;
+        sparks.add(spark);
+      }
+      sparks.visible = false;
+      root.add(sparks);
       diver = {
         root,
+        sparks,
         mixer,
         kind,
         health: 1,
         flash: 0,
+        stunned: 0,
         nextTrace: Infinity,
         age: 0,
         phase: 0,
@@ -283,6 +345,7 @@ export class Hunt {
     diver.age = 0;
     diver.health = kind === "diver" ? 1 : 2;
     diver.flash = 0;
+    diver.stunned = 0;
     diver.nextTrace = Infinity;
     diver.lane = (((0.709 + i * 0.618034) % 1) - 0.5) * 0.67;
     diver.phase = (i === 0 ? 2.45 : 1.93) + (i % 2) * Math.PI;
@@ -299,7 +362,9 @@ export class Hunt {
     const t = s.phase + s.speed * age;
     return out.set(
       0.421 * this.width * Math.sin(t),
-      s.lane * this.height + 0.35 * Math.sin(4 * t),
+      this.trap
+        ? this.seabed + 1.85 + 0.68 * Math.sin(4 * t + s.phase)
+        : s.lane * this.height + 0.35 * Math.sin(4 * t),
       0,
     );
   }
@@ -308,6 +373,12 @@ export class Hunt {
     const t = s.phase + s.speed * s.age;
     s.root.rotation.y = Math.atan2(0.13 * Math.sin(t), Math.cos(t));
     s.root.rotation.z = 0.074 * Math.cos(4 * t) + 0.17 * s.flash;
+    s.sparks.visible = s.stunned > 0;
+    if (s.stunned > 0) {
+      s.root.rotation.z += 0.45 + 0.09 * Math.sin(s.stunned * 12);
+      s.sparks.position.set(0.44, 0.51, 0);
+      s.sparks.rotation.y = 7 * s.stunned;
+    }
   }
   private updatePips() {
     const geo = this.pips.geometry;
@@ -327,9 +398,12 @@ export class Hunt {
     this.trails.advance(dt, pixels);
     for (const s of this.pool) {
       if (!s.root.visible) continue;
-      s.age += dt;
+      if (s === this.captive) continue;
+      const moving = Math.max(0, dt - s.stunned);
+      s.stunned = Math.max(0, s.stunned - dt);
+      s.age += moving;
       s.flash = Math.max(0, s.flash - 2.2 * dt);
-      s.mixer.update(dt);
+      s.mixer.update(moving);
       this.pose(s);
       while (s.nextTrace <= s.age) {
         this.position(s, s.nextTrace, this.tracePosition);
@@ -341,6 +415,7 @@ export class Hunt {
         s.nextTrace += 1 / traceRate;
       }
     }
+    if (this.trap) this.ambush(dt, pixels);
     for (const { points, uniforms } of this.clouds) {
       if (!points.visible) continue;
       uniforms.pixels.value = pixels;
@@ -359,6 +434,7 @@ export class Hunt {
     let distance = tolerance;
     for (const s of this.pool) {
       if (!s.root.visible) continue;
+      if (s === this.captive) continue;
       const dx = point.x - s.root.position.x;
       const dy = point.y - s.root.position.y;
       const axis = Math.cos(s.root.rotation.y);
@@ -382,7 +458,18 @@ export class Hunt {
     const point = ray.intersectPlane(water, new T.Vector3());
     if (!point) return;
     const diver = this.nearest(point, tolerance);
-    return diver ? this.position(diver, diver.age + delay, point) : point;
+    return diver ? this.position(diver, diver.age + Math.max(0, delay - diver.stunned), point) : point;
+  }
+  isStunned(ray: T.Ray, tolerance: number) {
+    const point = ray.intersectPlane(water, new T.Vector3());
+    return !!point && !!this.nearest(point, tolerance)?.stunned;
+  }
+  whip(point: T.Vector3) {
+    const diver = this.nearest(point, 0.48);
+    if (!diver) return false;
+    diver.stunned = 4;
+    this.pose(diver);
+    return true;
   }
   bite(point: T.Vector3, pixels: number) {
     const diver = this.nearest(point, 0.48);

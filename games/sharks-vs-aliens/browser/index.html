@@ -15,16 +15,44 @@
         />
       </svg>
       <strong>SHARKS <i>VS</i> ALIENS</strong>
-      <small>Asset viewer</small>
+      <div class="expedition">
+        <button id="intro" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 4v16l14-8z" />
+          </svg>
+          Intro
+        </button>
+        <select id="cutscenes" aria-label="Cutscenes" disabled>
+          <option value="" disabled selected>Cutscenes</option>
+        </select>
+        <button id="map">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <ellipse cx="12" cy="12" rx="4" ry="9" />
+            <path d="M3 12h18" />
+          </svg>
+          World map
+        </button>
+      </div>
       <nav>
         <select id="model" aria-label="Model">
           <option value="shark">Great white</option>
           <option value="bull">Bull shark</option>
           <option value="hammerhead">Hammerhead</option>
+          <option value="sawshark">Saw shark</option>
+          <option value="thresher">Thresher shark</option>
+          <option value="wobbegong">Wobbegong</option>
           <option value="diver">Scuba diver</option>
           <option value="armored">Armored diver</option>
           <option value="dpv">DPV diver</option>
           <option value="pistol">Disc pistol</option>
+          <optgroup label="Tower defense">
+            <option value="moray">Moray eel</option>
+            <option value="electric">Electric eel</option>
+            <option value="scout">Small submarine</option>
+            <option value="carrier">Large submarine</option>
+            <option value="station">Research station</option>
+          </optgroup>
         </select>
         <select id="scene" aria-label="Environment">
           <option value="ocean">Open ocean</option>
@@ -126,6 +154,28 @@
         </div>
       </section>
     </main>
+    <dialog id="chart"></dialog>
+    <dialog id="cinema" aria-label="Sharks vs Aliens intro">
+      <div class="film-title">
+        <strong>SHARKS <i>VS</i> ALIENS</strong>
+        <span>Descent to Atlantis</span>
+      </div>
+      <div id="film-name"></div>
+      <div class="film-controls">
+        <button id="film-pause">Pause</button>
+        <input
+          type="range"
+          min="0"
+          max="12"
+          value="0"
+          step=".01"
+          id="film-time"
+          aria-label="Cutscene time"
+        />
+        <button id="mute" aria-pressed="false">Mute</button>
+        <button id="skip">Skip intro →</button>
+      </div>
+    </dialog>
     <script type="module" src="/main.ts"></script>
   </body>
 </html>
