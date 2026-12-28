@@ -94,7 +94,7 @@ void scenery(Geometry& g) {
         {.091f,.213f},{.056f,.24f},{.05f,.28f},{.065f,.29f},{.065f,.305f},{.043f,.305f},
         {.04f,.25f},{0,.23f}};
     for (size_t j=1; j<std::size(profile); ++j) {
-        auto point = [j](size_t k, int step) {
+        auto point = [j, &profile](size_t k, int step) {
             float a = 2*pi*step/24;
             Vec3 r{std::cos(a),0,std::sin(a)};
             Vec3 n = unit(r*(profile[j][1]-profile[j-1][1]) - up*(profile[j][0]-profile[j-1][0]));
