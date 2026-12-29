@@ -10,6 +10,7 @@ target_compile_features(questxhr_game PUBLIC cxx_std_20)
 set_target_properties(questxhr_game PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
 target_include_directories(questxhr_game PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${games}/sharks-vs-aliens/shared"
     "${games}/sharks-vs-aliens/quest"
     "${games}/mariencross/quest"
     "${games}/fadenwache/shared"
@@ -18,6 +19,10 @@ target_compile_options(questxhr_game PRIVATE -Wall -Wextra -Wpedantic "$<$<CONFI
 
 if(NOT ANDROID OR QUESTXHR_GAME STREQUAL "sharks")
     target_sources(questxhr_game PRIVATE
+        "${games}/sharks-vs-aliens/shared/actors.cpp"
+        "${games}/sharks-vs-aliens/shared/shell.cpp"
+        "${games}/sharks-vs-aliens/shared/pilot.cpp"
+        "${games}/sharks-vs-aliens/shared/lantern_shelf.cpp"
         "${games}/sharks-vs-aliens/quest/models.cpp"
         "${games}/sharks-vs-aliens/quest/sandbox.cpp"
         "${games}/sharks-vs-aliens/quest/draw.cpp")

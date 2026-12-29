@@ -9,6 +9,7 @@ import { environment } from "./room";
 import { mountMap } from "./world-map";
 import { sequences, type Sequence } from "./cutscenes";
 import { createIntro } from "./intro";
+import { createLevel } from "./level";
 
 type Cue = { time: number; sound: string };
 type Manifest = AudioManifest & {
@@ -20,7 +21,8 @@ const input = (id: string) => el(id) as HTMLInputElement;
 const hint = el("hint");
 const stage = el("stage");
 const chart = el("chart") as HTMLDialogElement;
-mountMap(chart);
+let playLevel = () => {};
+const map = mountMap(chart, () => playLevel());
 el("map").onclick = () => chart.showModal();
 // Distances to fit the vertical and horizontal spans, viewing direction
 // and offset of the model's visual centre relative to its animation pivot.
@@ -564,13 +566,28 @@ async function init() {
     }
     steering?.pose();
   }
-  const intro = createIntro(renderer, asset, (showMap) => {
+  function returnToStage(showMap: boolean) {
     controls.enabled = true;
     renderer.domElement.style.opacity = "";
     stage.append(renderer.domElement);
     renderer.setSize(stage.clientWidth, stage.clientHeight, false);
     if (showMap) chart.showModal();
+  }
+  const intro = createIntro(renderer, asset, returnToStage);
+  const level = createLevel(renderer, asset, audio, () => {
+    audio.silence();
+    returnToStage(true);
   });
+  playLevel = () => {
+    chart.close();
+    audio.silence();
+    controls.enabled = false;
+    level.open().catch((error) => {
+      returnToStage(false);
+      hint.textContent = error.message;
+    });
+  };
+  map.enable();
   const start = el("intro") as HTMLButtonElement;
   start.disabled = false;
   const chooser = el("cutscenes") as HTMLSelectElement;
@@ -592,7 +609,7 @@ async function init() {
   renderer.setAnimationLoop((now) => {
     const dt = T.MathUtils.clamp((now - last) / 1000, 0, 0.1);
     last = now;
-    if (chart.open || intro.render()) return;
+    if (chart.open || level.render(dt) || intro.render()) return;
     room.update(playing || !hunt.running ? dt : 0, camera);
     if (playing) {
       if (hunt.running) {

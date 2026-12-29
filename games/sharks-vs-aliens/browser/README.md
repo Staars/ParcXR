@@ -31,6 +31,48 @@ Choose **Black Current** (175.5 seconds) or **Trench Run** (171.6 seconds). Sele
 
 Use Effects to adjust the dash, bite and cry. Each effect button previews the full recording and has its own loop switch. Animation cues play once per event. An empty-water snap or armor hit plays at 16% of the impact gain. A catch starts the full bite and the diver's scream together and briefly lowers the music so the impact cuts through.
 
+## Level 1: Lantern Shelf
+
+Open **World Map**, keep waypoint 1 selected and press **Play**. You stand in a home of two rooms with the sea laid over it. The level needs a mouse and keyboard.
+
+- Walk with the arrow keys or **W** and **S**. Left and right turn, **A** and **D** step sideways. The mouse aims without moving the view. Walls stop you and only the doorway connects the rooms.
+- Divers come down the hallway and through the window and steal one of the lantern's five lights each. The entrance glows before they arrive, and a note names it when it is out of view. Survive three waves with at least one light to win. Five lights earn three stars and three lights earn two.
+- Click to move the shark. Double-click a diver to bite. The shark swims through the doorway if it has to, so a distant diver takes longer. You can only target what you see.
+- Right-click shoots a disc and **R** reloads. A disc halves a diver's speed for 1.5 seconds and three discs strip armor. Two bars above a diver show its armor and dots count the discs.
+- Choose the eel's den before each wave. The green shell shows its reach. It strikes a passing diver at most once every seven seconds.
+- **Space** starts a wave, pauses and resumes. **Escape** pauses, then leaves. Leaving the window pauses too.
+- **Walls** dissolves the rooms into open ocean and leaves glowing outlines. This changes only the picture. **Mute** silences the level. The score follows the Music slider, and a track that already plays continues.
+
+### Rooms
+
+All positions are data in `../shared/course.hpp`, in meters with the floor at y = 0. The browser draws the rooms from the values the rules use.
+
+| Part | Size | Position |
+| --- | --- | --- |
+| Hallway | 1.5 × 3.0 m | x −0.75 to 0.75, z 0.12 to 3.12 |
+| Room | 4.0 × 3.0 m | x −1.25 to 2.75, z −3 to 0 |
+| Doorway | 0.9 × 2.05 m | x ±0.45, through the wall between z 0 and 0.12 |
+| Front entrance | 0.9 × 2.05 m | x ±0.45, z 3.12 |
+| Window | 1.2 × 1.2 m | x 1.35 to 2.55, y 0.85 to 2.05, z −3 |
+| Lantern | light at 1 m | x −0.55, z −1.9 |
+
+Ceilings are 2.5 m high and the wall between the rooms is 0.12 m thick. Animals and divers are drawn at 0.25 of their model size. The pistol keeps its full size in the rules and is drawn smaller in the corner of the view.
+
+### Code
+
+| File | Task |
+| --- | --- |
+| `../shared/shell.cpp` | Rooms, openings, sight lines and walking |
+| `../shared/pilot.cpp` | Shark paths through the rooms with space for its body |
+| `../shared/lantern_shelf.cpp` | Waves, divers, eel and outcomes |
+| `../shared/actors.cpp` | Shark and pistol mechanics, also used by the Quest sandbox |
+| `bridge.cpp`, `level-sim.ts` | WebAssembly interface |
+| `level.ts`, `level-view.ts` | Input and panels, models and effects |
+| `house.ts`, `shelf.ts` | Rooms, and the reef around and inside them |
+| `moray.ts`, `lantern.ts`, `particles.ts` | Eel, lantern, blood, bubbles and armor bars |
+
+After changing a shared C++ file or `bridge.cpp`, install [WASI SDK 35](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-35) in `~/.local/share/wasi-sdk-35.0` or set `WASI_SDK_PATH`, then run `npm run level` and commit `level.wasm`. `python3 tools/build-sharks.py --check` from the repository root reports a stale module. `node --experimental-strip-types check-level.mjs --balance` compares scripted players of different speeds. `tests/shark_level.cpp` checks walls, routes, sight lines, shark navigation, jaw contact and outcomes at four frame rates.
+
 ## Shared assets
 
 The viewer serves `../../../assets/sharks` at the site root. The manifest maps model and audio IDs to relative filenames and animation names to cues in seconds from clip start. The demo uses Dash, Bite and Swim in order. The first Bite cue marks contact at 0.4 seconds. The scores map lists the music IDs and their display names. One HTML audio element streams the selected track on demand. Short effects are decoded in advance and scheduled on a shared Web Audio clock. A master compressor controls overlapping peaks. The manifest audio files are stereo 48 kHz, 16-bit PCM WAV. The film streams `atlantis.mp3` separately.
@@ -66,8 +108,8 @@ The native OpenXR sandbox uses the original seven GLBs listed above. Headset pro
 
 Select a model in the **Tower defense** group. The moray eel can **Swim** and **Snap**, while the electric eel can **Swim** and **Shock**. Both submarine sizes have spinning propellers in **Cruise**. The underwater research station rotates its scanner in **Scan**. Pause and scrub to inspect each motion. The GLBs include the moving parts and animations. The viewer adds reflections to the cockpit and observation domes.
 
-These are browser asset previews. Encounter rules, tower placement, waves, the hammerhead strike against the small submarine and a disc-pistol slowdown for DPV divers remain future work.
+These are browser asset previews. The moray guards the lantern in Level 1. Encounters with the electric eel, submarines and station remain future work.
 
 ## World map
 
-Open **World Map** to explore 30 fictional levels from Lantern Shelf to Atlantis. Choose any numbered waypoint or use the arrow buttons to inspect the route. On narrow screens, drag the chart to pan. This preview shows the level order and names. The coastline comes from Natural Earth via world-atlas, with attribution in land.svg.
+Open **World Map** to explore 30 fictional levels from Lantern Shelf to Atlantis. Choose any numbered waypoint or use the arrow buttons to inspect the route. On narrow screens, drag the chart to pan. Level 1 is playable. The other waypoints show the level order and names. The coastline comes from Natural Earth via world-atlas, with attribution in land.svg.

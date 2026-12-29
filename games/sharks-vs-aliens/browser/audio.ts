@@ -37,12 +37,13 @@ export async function setupAudio(
   const previews = new Map<string, () => void>();
   let context: AudioContext | undefined;
   let mix: Mix | undefined;
+  let muted = false;
   function levels() {
     progress(volume);
     progress(effects);
     if (!mix) return;
-    mix.music.gain.value = Number(volume.value);
-    mix.effects.gain.value = Number(effects.value);
+    mix.music.gain.value = muted ? 0 : Number(volume.value);
+    mix.effects.gain.value = muted ? 0 : Number(effects.value);
   }
   levels();
   volume.oninput = effects.oninput = levels;
@@ -144,7 +145,49 @@ export async function setupAudio(
     );
   }
   await Promise.all(pending);
+  // A level borrows the score player. A track the user already started simply keeps playing.
+  // The selection and position from before return at the end.
+  let before: { selected: string; time: number; playing: boolean } | undefined;
+  const resume = () => void stream.play().catch(() => {});
+  const score = {
+    begin() {
+      before = { selected, time: stream.currentTime, playing: !stream.paused };
+      if (before.playing) return;
+      if (!selected) {
+        selected = Object.keys(scores)[0];
+        stream.src = "./" + audio[selected];
+      }
+      stream.currentTime = 0;
+      resume();
+    },
+    hold(on: boolean) {
+      if (on) stream.pause();
+      else if (!stream.ended) resume();
+    },
+    mute(on: boolean) {
+      muted = on;
+      levels();
+    },
+    end() {
+      if (!before) return;
+      const { selected: id, time, playing } = before;
+      before = undefined;
+      score.mute(false);
+      if (playing) resume();
+      else {
+        stream.pause();
+        selected = id;
+        if (id) stream.currentTime = time;
+        else {
+          stream.removeAttribute("src");
+          stream.load();
+        }
+      }
+      updateScore();
+    },
+  };
   return {
+    score,
     stopAll() {
       stream.pause();
       mix?.silence();

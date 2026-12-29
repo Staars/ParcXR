@@ -20,6 +20,31 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: games/sharks-vs-aliens/browser/package-lock.json
+
+      - name: Build and test the Sharks vs Aliens browser game
+        working-directory: games/sharks-vs-aliens/browser
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - name: Check the WebAssembly level against its C++ source
+        env:
+          WASI_SDK_SHA256: 92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72
+        run: |
+          archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
+            https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz
+          echo "$WASI_SDK_SHA256  $archive" | sha256sum --check -
+          mkdir "$RUNNER_TEMP/wasi-sdk"
+          tar -xzf "$archive" --strip-components=1 -C "$RUNNER_TEMP/wasi-sdk"
+          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk" python3 tools/build-sharks.py --check
+
       - name: Check Quest assets against the browser games
         run: |
           node tools/bake-mariencross.mjs --check

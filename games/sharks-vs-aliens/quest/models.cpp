@@ -145,6 +145,13 @@ Geometry Assets::load(std::span<const uint8_t> data) {
     return g;
 }
 
+Anatomy Assets::anatomy(int shark) const {
+    const auto& rig = rigs[shark];
+    std::array<Matrix,16> pose;
+    rig.sample(pose,bite,contact,0);
+    return {transform(pose[0],rig.bitePoint),rig.clips[dash].duration,rig.clips[bite].duration,contact};
+}
+
 void Rig::sample(std::span<Matrix> pose, Motion motion, float t, float bend, float swimTime) const {
     const auto n = joints.size();
     auto sample = [n](const Clip& c, float time, size_t j) {

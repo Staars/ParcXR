@@ -34,7 +34,7 @@ const route: [string, number, number][] = [
   ["Atlantis", -29, 38],
 ];
 
-export function mountMap(container: HTMLDialogElement) {
+export function mountMap(container: HTMLDialogElement, play: () => void) {
   container.setAttribute("aria-label", "World map");
   const points = route.map(([, lon, lat]) => [720 + lon * 4, 360 - lat * 4]);
   container.innerHTML = `
@@ -61,6 +61,7 @@ export function mountMap(container: HTMLDialogElement) {
       </div>
       <div class="atlas-info">
         <div aria-live="polite"><small></small><strong></strong></div>
+        <button type="button" class="atlas-play" disabled>Play</button>
         <button type="button" aria-label="Previous level">←</button>
         <button type="button" aria-label="Next level">→</button>
       </div>
@@ -68,7 +69,7 @@ export function mountMap(container: HTMLDialogElement) {
   const nodes = [
     ...container.querySelectorAll<HTMLButtonElement>(".atlas-sea button"),
   ];
-  const [prev, next] =
+  const [start, prev, next] =
     container.querySelectorAll<HTMLButtonElement>(".atlas-info button");
   const viewport = container.querySelector<HTMLElement>(".atlas-scroll")!;
   let selected = 0;
@@ -81,6 +82,8 @@ export function mountMap(container: HTMLDialogElement) {
       `Level ${index + 1} / ${route.length}`;
     container.querySelector(".atlas-info strong")!.textContent =
       route[index][0];
+    // Only Lantern Shelf is playable so far.
+    start.hidden = index !== 0;
     prev.disabled = index === 0;
     next.disabled = index === route.length - 1;
     const node = nodes[index];
@@ -90,10 +93,12 @@ export function mountMap(container: HTMLDialogElement) {
     );
   }
   nodes.forEach((node, index) => (node.onclick = () => select(index)));
+  start.onclick = play;
   prev.onclick = () => select(selected - 1);
   next.onclick = () => select(selected + 1);
   container.querySelector<HTMLButtonElement>(".atlas-close")!.onclick = () =>
     container.close();
   new ResizeObserver(() => select(selected)).observe(viewport);
   select(0);
+  return { enable: () => (start.disabled = false) };
 }

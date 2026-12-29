@@ -1,5 +1,6 @@
 import * as T from "three";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
+import { armorPips, bloodCloud, bloodTrails, traceRate } from "./particles.ts";
 
 const interval = 5,
   capacity = 20;
@@ -10,181 +11,6 @@ export function isDiver(id: string): id is DiverId {
 }
 type DiverModel = { root: T.Object3D; clip: T.AnimationClip };
 const water = new T.Plane(new T.Vector3(0, 0, 1), 0);
-
-const bloodFragment = `
-  varying float opacity;
-  varying float seed;
-  void main(){
-    vec2 uv=gl_PointCoord-.5;
-    float d=length(uv);
-    float swirl=sin(uv.x*13.+seed*9.)*sin(uv.y*11.-seed*3.);
-    float density=1.-smoothstep(.035,.49,d+.052*swirl);
-    gl_FragColor=vec4(mix(vec3(.37,.009,.05),vec3(.98,.043,.081),.54+seed*.4),density*opacity);
-  }`;
-
-// One draw per expanding plume. Large translucent wisps and small, faster
-// droplets diffuse together before the slot is returned to the pool.
-function bloodCloud() {
-  const data = [];
-  for (let i = 0; i < 180; i++) {
-    const angle = i * 2.39996;
-    const r = Math.sqrt((i + 0.5) / 180);
-    data.push(Math.cos(angle) * r, Math.sin(angle) * r, Math.sin(17 * i));
-  }
-  const geo = new T.BufferGeometry();
-  geo.setAttribute("position", new T.Float32BufferAttribute(data, 3));
-  const uniforms = { age: { value: 0 }, pixels: { value: 1 } };
-  const material = new T.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    uniforms,
-    vertexShader: `
-    uniform float age;
-    uniform float pixels;
-    varying float opacity;
-    varying float seed;
-    void main(){
-      seed=position.z;
-      float mist=step(-.66,seed);
-      float drift=1.-exp(-age*1.65);
-      vec3 p=position*vec3(1.,.72,.32)*(.17+drift*(2.37-mist*.72));
-      p.x+=.22*sin(position.y*9.+age*2.)*drift-.15*age;
-      p.y+=.36*age+.19*sin(position.x*11.+age)*drift;
-      p.z+=.31;
-      vec4 view=modelViewMatrix*vec4(p,1.);
-      gl_Position=projectionMatrix*view;
-      gl_PointSize=clamp(pixels/max(.1,-view.z)*mix(.09,.48+.38*age,mist),2.,128.);
-      opacity=(1.-smoothstep(.28,3.35,age))*(1.-mist*.71);
-    }`,
-    fragmentShader: bloodFragment,
-  });
-  const points = new T.Points(geo, material);
-  points.name = "BloodCloud";
-  points.frustumCulled = false;
-  points.visible = false;
-  return { points, uniforms };
-}
-
-// One ring for every swimmer. Samples stay in the water after their source
-// turns or disappears. The shader handles diffusion on the hunt's clock.
-const traceRate = 15;
-function bloodTrails() {
-  const lifetime = 7;
-  const slots = capacity * (lifetime * traceRate + 1);
-  const geometry = new T.BufferGeometry();
-  const position = new T.BufferAttribute(new Float32Array(slots * 3), 3);
-  const birth = new T.BufferAttribute(new Float32Array(slots), 1);
-  geometry.setAttribute("position", position.setUsage(T.DynamicDrawUsage));
-  geometry.setAttribute("birth", birth.setUsage(T.DynamicDrawUsage));
-  const time = { value: 0 },
-    pixels = { value: 1 };
-  const material = new T.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    uniforms: { time, pixels, lifetime: { value: lifetime } },
-    vertexShader: `
-      attribute float birth;
-      uniform float time, pixels, lifetime;
-      varying float seed, opacity;
-      void main(){
-        float age=time-birth;
-        if(age>=lifetime){
-          gl_Position=vec4(2.,2.,2.,1.);
-          return;
-        }
-        float id=float(gl_VertexID);
-        seed=sin(id*17.73);
-        float mist=step(-.6,seed);
-        float spread=.035+age*.07;
-        vec3 p=position;
-        p.x+=spread*sin(id*3.1+age*.8)-age*.11;
-        p.y+=spread*cos(id*1.53+age*.64)+age*(.07+.05*seed);
-        vec4 view=modelViewMatrix*vec4(p,1.);
-        gl_Position=projectionMatrix*view;
-        float size=mix(.075+.016*age,.175+age*.135,mist);
-        gl_PointSize=clamp(size*pixels/max(.1,-view.z),2.5,96.);
-        opacity=(1.-smoothstep(.15,lifetime,age))*mix(.98,.8/(1.+age*.39),mist);
-      }`,
-    fragmentShader: bloodFragment,
-  });
-  const points = new T.Points(geometry, material);
-  points.name = "BloodTrails";
-  points.frustumCulled = false;
-  points.visible = false;
-  let next = 0,
-    last = 0;
-  function clear() {
-    points.visible = false;
-    next = last = time.value = 0;
-    geometry.setDrawRange(0, 0);
-  }
-  return {
-    points,
-    clear,
-    advance(dt: number, scale: number) {
-      time.value += dt;
-      pixels.value = scale;
-      if (points.visible && time.value - last >= lifetime) clear();
-    },
-    emit(at: T.Vector3, axis: number, lag: number) {
-      position.setXYZ(next, at.x - 0.28 * axis, at.y - 0.06, 0.16);
-      birth.setX(next, time.value - lag);
-      position.needsUpdate = birth.needsUpdate = true;
-      last = time.value;
-      points.visible = true;
-      geometry.drawRange.count = Math.min(slots, geometry.drawRange.count + 1);
-      next = (next + 1) % slots;
-    },
-  };
-}
-
-// Both armor pips stay legible in the wide game camera. Batch them into
-// a single overlay draw instead of adding a sprite or DOM node per diver.
-function armorPips() {
-  const geometry = new T.BufferGeometry();
-  geometry.setAttribute(
-    "position",
-    new T.BufferAttribute(new Float32Array(capacity * 3), 3),
-  );
-  geometry.setAttribute(
-    "state",
-    new T.BufferAttribute(new Float32Array(capacity * 3), 3),
-  );
-  const points = new T.Points(
-    geometry,
-    new T.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-      vertexShader: `
-      attribute vec3 state;
-      varying vec3 status;
-      void main(){
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-        gl_PointSize=22.+state.y*12.;
-        status=state;
-      }`,
-      fragmentShader: `
-      varying vec3 status;
-      void main(){
-        vec2 p=gl_PointCoord-.5;
-        float x=abs(abs(p.x)-.232);
-        if(x>.226||abs(p.y)>.132)discard;
-        vec3 col=vec3(.024,.075,.105);
-        if(x<.186&&abs(p.y)<.084){
-          col=mix(vec3(1.,.61,.28),vec3(.26,.96,.84),status.z);
-          if(status.x<2.)col=p.x<0.?vec3(1.,.77,.33):vec3(.25,.33,.41);
-        }
-        gl_FragColor=vec4(mix(col,vec3(1.),status.y),.95);
-      }`,
-    }),
-  );
-  points.name = "Armor";
-  points.frustumCulled = false;
-  points.renderOrder = 5;
-  points.visible = false;
-  return points;
-}
 
 type Swimmer = {
   kind: DiverId;
@@ -251,11 +77,11 @@ export class Hunt {
     }
   }
   private clouds = [bloodCloud(), bloodCloud()];
-  private trails = bloodTrails();
+  private trails = bloodTrails(capacity);
   private tracePosition = new T.Vector3();
   private nextCloud = 0;
   private models: Record<DiverId, DiverModel>;
-  private pips = armorPips();
+  private pips = armorPips(capacity);
   private sequence = 0;
   private width = 0;
   private height = 0;
@@ -387,12 +213,17 @@ export class Hunt {
     for (const s of this.pool) {
       if (!s.root.visible || s.kind === "diver") continue;
       position.setXYZ(n, s.root.position.x, s.root.position.y + 0.56, 0);
-      state.setXYZ(n, s.health, s.flash, s.kind === "dpv" ? 1 : 0);
+      state.setXYZW(n, s.health, s.flash, s.kind === "dpv" ? 1 : 0, 0);
       n++;
     }
     this.pips.visible = n > 0;
     geo.setDrawRange(0, n);
     position.needsUpdate = state.needsUpdate = true;
+  }
+  private trace(s: Swimmer, lag: number) {
+    const at = this.tracePosition;
+    at.set(at.x - 0.28 * Math.cos(s.root.rotation.y), at.y - 0.06, 0.16);
+    this.trails.emit(at, lag);
   }
   advance(dt: number, pixels: number) {
     this.trails.advance(dt, pixels);
@@ -407,11 +238,7 @@ export class Hunt {
       this.pose(s);
       while (s.nextTrace <= s.age) {
         this.position(s, s.nextTrace, this.tracePosition);
-        this.trails.emit(
-          this.tracePosition,
-          Math.cos(s.root.rotation.y),
-          s.age - s.nextTrace,
-        );
+        this.trace(s, s.age - s.nextTrace);
         s.nextTrace += 1 / traceRate;
       }
     }
@@ -476,7 +303,8 @@ export class Hunt {
     if (!diver) return "miss";
     if (--diver.health > 0) {
       diver.flash = 1;
-      this.trails.emit(diver.root.position, Math.cos(diver.root.rotation.y), 0);
+      this.tracePosition.copy(diver.root.position);
+      this.trace(diver, 0);
       diver.nextTrace = diver.age + 1 / traceRate;
       this.updatePips();
       return "armor";

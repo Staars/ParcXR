@@ -1,6 +1,6 @@
 import * as T from "three";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
-import { bubbles, halo, makeReef, makeCleft } from "./reef.ts";
+import { bubbles, halo, makeReef, makeCleft, shadeInCleft } from "./reef.ts";
 
 export const sequences = {
   divers: "Diver deployment",
@@ -317,28 +317,7 @@ function ambush(group: T.Group, cast: Cast, lens: Lens): Frame {
   axis.normalize();
   const normal = v(axis.x, 0, axis.z).normalize();
   makeCleft(group, entrance, normal);
-  // Attenuate the light on the skin as it crosses the lip into shadow.
-  for (const actor of [eel, prey])
-    actor.traverse((obj) => {
-      if (!(obj instanceof T.SkinnedMesh)) return;
-      const material = obj.material as T.MeshStandardMaterial;
-      const lights = material.onBeforeCompile;
-      material.customProgramCacheKey = () => "cleft";
-      material.onBeforeCompile = (shader, renderer) => {
-        lights.call(material, shader, renderer);
-        shader.uniforms.mouth = { value: entrance };
-        shader.uniforms.outward = { value: normal };
-        shader.fragmentShader =
-          "uniform vec3 mouth; uniform vec3 outward;\n" +
-          shader.fragmentShader.replace(
-            "#include <opaque_fragment>",
-            `
-        float distanceFromLip=dot(lightPos-mouth,outward);
-        outgoingLight*=.008+.992*smoothstep(-.77,.57,distanceFromLip);
-        #include <opaque_fragment>`,
-          );
-      };
-    });
+  for (const actor of [eel, prey]) shadeInCleft(actor, entrance, normal);
   return (t) => {
     const pull = smoothstep(t, 6.51, 11.31);
     swim(t);

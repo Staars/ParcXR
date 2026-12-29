@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "models": "node models.mjs",
-    "test": "node --experimental-strip-types check-motion.mjs && node --experimental-strip-types check-audio.mjs && node --experimental-strip-types check-pistol.mjs && node check-defense.mjs && node --experimental-strip-types check-cutscenes.mjs"
+    "level": "python3 ../../../tools/build-sharks.py",
+    "test": "node --experimental-strip-types check-motion.mjs && node --experimental-strip-types check-audio.mjs && node --experimental-strip-types check-pistol.mjs && node check-defense.mjs && node --experimental-strip-types check-cutscenes.mjs && node --experimental-strip-types check-level.mjs"
   },
   "dependencies": {
     "three": "0.185.0"

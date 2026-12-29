@@ -98,26 +98,16 @@ export function bubbles(parent: T.Object3D, count: number, spread: number) {
   };
 }
 
-export function makeReef(scene: T.Scene) {
-  const water = environment(scene);
-  scene.fog = new T.FogExp2(0x065374, 0.049);
-  const height = (x: number, z: number) =>
-    -3.68 +
-    0.19 * sin(x * 0.93 + z) +
-    0.23 * sin(0.46 * x - z * 0.48) +
-    0.1 * cos(2.8 * z + x);
-  const floor = new T.PlaneGeometry(90, 72, 160, 130).rotateX(-PI / 2);
-  const p = floor.attributes.position;
-  for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)));
-  floor.computeVertexNormals();
+// Bands of refracted light travel over the sand. detail shrinks the pattern for smaller scenes.
+export function sandMaterial(uniforms: ReturnType<typeof environment>["uniforms"], detail = 1) {
   const sand = new T.MeshStandardMaterial({ color: 0x316676, roughness: 0.8 });
   sand.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, water.uniforms);
+    Object.assign(shader.uniforms, uniforms, { detail: { value: detail } });
     shader.vertexShader =
-      "varying vec3 seabed;\n" +
+      "varying vec3 seabed; uniform float detail;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\n seabed=position;",
+        "#include <begin_vertex>\n seabed=position*detail;",
       );
     shader.fragmentShader =
       "varying vec3 seabed; uniform sampler2D water; uniform float clockTime;\n" +
@@ -132,9 +122,11 @@ export function makeReef(scene: T.Scene) {
       #include <opaque_fragment>`,
       );
   };
-  scene.add(new T.Mesh(floor, sand));
-  random(4462);
-  const rock = new T.IcosahedronGeometry(1, 1);
+  return sand;
+}
+
+export function roughStone(detail = 1) {
+  const rock = new T.IcosahedronGeometry(1, detail);
   const surface = rock.attributes.position;
   for (let i = 0; i < surface.count; i++) {
     const x = surface.getX(i),
@@ -145,11 +137,11 @@ export function makeReef(scene: T.Scene) {
     surface.setXYZ(i, x * relief, y * relief, z * relief);
   }
   rock.computeVertexNormals();
-  const stones = new T.InstancedMesh(
-    rock,
-    new T.MeshStandardMaterial({ flatShading: true }),
-    480,
-  );
+  return rock;
+}
+
+// Collects branching corals, then draws every twig in one call.
+export function corals() {
   const obj = new T.Object3D();
   const branches: T.Matrix4[] = [],
     hues: T.Color[] = [];
@@ -185,6 +177,97 @@ export function makeReef(scene: T.Scene) {
       );
     }
   }
+  function mesh(material: T.Material = new T.MeshStandardMaterial()) {
+    const fans = new T.InstancedMesh(
+      new T.CylinderGeometry(0.39, 1, 1, 5),
+      material,
+      branches.length,
+    );
+    branches.forEach((matrix, i) => {
+      fans.setMatrixAt(i, matrix);
+      fans.setColorAt(i, hues[i]);
+    });
+    return fans;
+  }
+  return { branch, mesh };
+}
+
+// Soft shafts of light, fading with depth.
+export function shafts(count: number) {
+  return new T.InstancedMesh(
+    new T.PlaneGeometry(1, 1),
+    new T.ShaderMaterial({
+      transparent: true,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      vertexShader: `
+      varying vec2 coord;
+      void main(){
+        coord=uv;
+        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+      }`,
+      fragmentShader: `
+      varying vec2 coord;
+      void main(){
+        float core=pow(max(0.,sin(3.14159*coord.x)),2.);
+        gl_FragColor=vec4(.28,.82,1.,core*.15*smoothstep(.04,.9,coord.y));
+      }`,
+    }),
+    count,
+  );
+}
+
+export function shoal() {
+  const obj = new T.Object3D();
+  const fish = new T.InstancedMesh(
+    new T.OctahedronGeometry(1),
+    new T.MeshStandardMaterial({ color: 0x092535 }),
+    160,
+  );
+  return {
+    fish,
+    swim(t: number) {
+      for (let j = 0; j < fish.count; j += 2) {
+        const i = j / 2;
+        const x = sin(i * 4.77) * 5 + t * 0.86 - 6;
+        const y = 2.86 + sin(i * 5.77) + 0.31 * sin(0.82 * t + i) + 0.12 * x;
+        const z = -9 + cos(i * 13.77) * 3;
+        obj.position.set(x, y, z);
+        obj.rotation.set(0, 0.14 * cos(8 * t + i), 0.13);
+        obj.scale.set(0.22, 0.069, 0.056);
+        obj.updateMatrix();
+        fish.setMatrixAt(j, obj.matrix);
+        obj.position.set(x - 0.215, y - 0.017, z + 0.062 * sin(t * 8 + i));
+        obj.scale.set(0.054, 0.068, 0.015);
+        obj.updateMatrix();
+        fish.setMatrixAt(j + 1, obj.matrix);
+      }
+      fish.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
+
+export function makeReef(scene: T.Scene) {
+  const water = environment(scene);
+  scene.fog = new T.FogExp2(0x065374, 0.049);
+  const height = (x: number, z: number) =>
+    -3.68 +
+    0.19 * sin(x * 0.93 + z) +
+    0.23 * sin(0.46 * x - z * 0.48) +
+    0.1 * cos(2.8 * z + x);
+  const floor = new T.PlaneGeometry(90, 72, 160, 130).rotateX(-PI / 2);
+  const p = floor.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)));
+  floor.computeVertexNormals();
+  scene.add(new T.Mesh(floor, sandMaterial(water.uniforms)));
+  random(4462);
+  const stones = new T.InstancedMesh(
+    roughStone(),
+    new T.MeshStandardMaterial({ flatShading: true }),
+    480,
+  );
+  const obj = new T.Object3D();
+  const { branch, mesh } = corals();
   for (let i = 0; i < stones.count; i++) {
     const close = i % 4 === 0;
     const x = (random() - 0.5) * (close ? 25 : 55);
@@ -216,39 +299,8 @@ export function makeReef(scene: T.Scene) {
     }
   }
   scene.add(stones);
-  const fans = new T.InstancedMesh(
-    new T.CylinderGeometry(0.39, 1, 1, 5),
-    new T.MeshStandardMaterial(),
-    branches.length,
-  );
-  branches.forEach((matrix, i) => {
-    fans.setMatrixAt(i, matrix);
-    fans.setColorAt(i, hues[i]);
-  });
-  scene.add(fans);
-  // Soft shafts converge above the shoal, fading with depth.
-  const shaftGeometry = new T.PlaneGeometry(1, 1);
-  const beams = new T.InstancedMesh(
-    shaftGeometry,
-    new T.ShaderMaterial({
-      transparent: true,
-      blending: T.AdditiveBlending,
-      depthWrite: false,
-      vertexShader: `
-      varying vec2 coord;
-      void main(){
-        coord=uv;
-        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
-      }`,
-      fragmentShader: `
-      varying vec2 coord;
-      void main(){
-        float core=pow(max(0.,sin(3.14159*coord.x)),2.);
-        gl_FragColor=vec4(.28,.82,1.,core*.15*smoothstep(.04,.9,coord.y));
-      }`,
-    }),
-    35,
-  );
+  scene.add(mesh());
+  const beams = shafts(35);
   for (let i = 0; i < beams.count; i++) {
     obj.position.set(random() * 35 - 18, 6, -6 - 12 * random());
     obj.rotation.set(0, 0, -0.43 + 0.03 * random());
@@ -257,11 +309,7 @@ export function makeReef(scene: T.Scene) {
     beams.setMatrixAt(i, obj.matrix);
   }
   scene.add(beams);
-  const fish = new T.InstancedMesh(
-    new T.OctahedronGeometry(1),
-    new T.MeshStandardMaterial({ color: 0x092535 }),
-    160,
-  );
+  const { fish, swim } = shoal();
   scene.add(fish);
   let previous = 0;
   return {
@@ -269,55 +317,19 @@ export function makeReef(scene: T.Scene) {
     advance(t: number, camera: T.Camera) {
       water.update(t - previous, camera);
       previous = t;
-      for (let j = 0; j < fish.count; j += 2) {
-        const i = j / 2;
-        const x = sin(i * 4.77) * 5 + t * 0.86 - 6;
-        const y = 2.86 + sin(i * 5.77) + 0.31 * sin(0.82 * t + i) + 0.12 * x;
-        const z = -9 + cos(i * 13.77) * 3;
-        obj.position.set(x, y, z);
-        obj.rotation.set(0, 0.14 * cos(8 * t + i), 0.13);
-        obj.scale.set(0.22, 0.069, 0.056);
-        obj.updateMatrix();
-        fish.setMatrixAt(j, obj.matrix);
-        obj.position.set(x - 0.215, y - 0.017, z + 0.062 * sin(t * 8 + i));
-        obj.scale.set(0.054, 0.068, 0.015);
-        obj.updateMatrix();
-        fish.setMatrixAt(j + 1, obj.matrix);
-      }
-      fish.instanceMatrix.needsUpdate = true;
+      swim(t);
     },
   };
 }
 
-// A rough opening in the left wall of the ravine. Each ring continues
-// the previous one, from the black recess out to the face of the cliff.
-export function makeCleft(
-  parent: T.Group,
-  centre: T.Vector3,
-  normal: T.Vector3,
-) {
-  const wall = new T.Group();
-  wall.name = "Cleft";
-  wall.position.copy(centre);
-  wall.rotation.y = Math.atan2(normal.x, normal.z);
-  parent.add(wall);
-  wall.updateMatrix();
+type Ring = readonly [radius: number, depth: number, color: number];
+
+// Each ring continues the previous one, from the black recess out to the face of the rock.
+export function cleftWall(rings: readonly Ring[]) {
   const pts = [],
     rgb = [],
     indices = [];
   const sides = 38;
-  const rings = [
-    [0, -1.45, 0x000106],
-    [0.83, -1.28, 0x010509],
-    [1, -0.38, 0x06121c],
-    [1.06, 0, 0x193442],
-    [1.23, 0.14, 0x285868],
-    [1.61, 0.12, 0x275567],
-    [2.28, -0.09, 0x12313e],
-    [3.3, -0.24, 0x1b4255],
-    [6, -0.83, 0x184256],
-    [10, -1.81, 0x1c4451],
-  ];
   for (const [j, [radius, depth, color]] of rings.entries()) {
     for (let i = 0; i < sides; i++) {
       const a = (i * 2 * PI) / sides;
@@ -346,12 +358,73 @@ export function makeCleft(
   geo.setAttribute("color", new T.Float32BufferAttribute(rgb, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  const rock = new T.MeshStandardMaterial({
-    flatShading: true,
-    vertexColors: true,
-    side: T.DoubleSide,
+  return new T.Mesh(
+    geo,
+    new T.MeshStandardMaterial({
+      flatShading: true,
+      vertexColors: true,
+      side: T.DoubleSide,
+    }),
+  );
+}
+
+// Attenuate the light on the skin as it crosses the lip into shadow. Later changes to
+// mouth and outward move the shadow along.
+export function shadeInCleft(
+  actor: T.Object3D,
+  mouth: T.Vector3,
+  outward: T.Vector3,
+  reach = 1,
+) {
+  actor.traverse((obj) => {
+    if (!(obj instanceof T.SkinnedMesh)) return;
+    const material = obj.material as T.MeshStandardMaterial;
+    const lights = material.onBeforeCompile;
+    material.customProgramCacheKey = () => "cleft";
+    material.onBeforeCompile = (shader, renderer) => {
+      lights.call(material, shader, renderer);
+      shader.uniforms.mouth = { value: mouth };
+      shader.uniforms.outward = { value: outward };
+      shader.uniforms.reach = { value: reach };
+      shader.fragmentShader =
+        "uniform vec3 mouth; uniform vec3 outward; uniform float reach;\n" +
+        shader.fragmentShader.replace(
+          "#include <opaque_fragment>",
+          `
+        float distanceFromLip=dot(lightPos-mouth,outward)/reach;
+        outgoingLight*=.008+.992*smoothstep(-.77,.57,distanceFromLip);
+        #include <opaque_fragment>`,
+        );
+    };
   });
-  wall.add(new T.Mesh(geo, rock));
+}
+
+// A rough opening in the left wall of the ravine.
+export function makeCleft(
+  parent: T.Group,
+  centre: T.Vector3,
+  normal: T.Vector3,
+) {
+  const wall = new T.Group();
+  wall.name = "Cleft";
+  wall.position.copy(centre);
+  wall.rotation.y = Math.atan2(normal.x, normal.z);
+  parent.add(wall);
+  wall.updateMatrix();
+  wall.add(
+    cleftWall([
+      [0, -1.45, 0x000106],
+      [0.83, -1.28, 0x010509],
+      [1, -0.38, 0x06121c],
+      [1.06, 0, 0x193442],
+      [1.23, 0.14, 0x285868],
+      [1.61, 0.12, 0x275567],
+      [2.28, -0.09, 0x12313e],
+      [3.3, -0.24, 0x1b4255],
+      [6, -0.83, 0x184256],
+      [10, -1.81, 0x1c4451],
+    ]),
+  );
   const recess = new T.Mesh(
     new T.CircleGeometry(1.48, 48),
     new T.MeshBasicMaterial({ color: 0x01050a, fog: false }),

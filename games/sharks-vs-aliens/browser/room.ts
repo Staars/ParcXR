@@ -292,6 +292,7 @@ export function environment(scene: T.Scene) {
   }
   return {
     uniforms,
+    lights: { sky, key, rim },
     setOcean,
     setFloor(y: number, trap = false) {
       ambush = trap;

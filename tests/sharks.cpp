@@ -1,3 +1,4 @@
+#include "anatomy.hpp"
 #include "sharks.hpp"
 
 #include <fstream>
@@ -67,6 +68,10 @@ void models(Assets& assets, const Geometry& geometry) {
         check(shift>.1f,"static rig");
     }
     for (const auto& s : assets.sounds) check(s.size()>10000,"PCM effects");
+    const auto jaws = assets.anatomy(white);
+    check(length(jaws.jaw-greatWhite.jaw)<.001f && std::abs(jaws.dash-greatWhite.dash)<1e-4f &&
+          std::abs(jaws.bite-greatWhite.bite)<1e-4f && std::abs(jaws.contact-greatWhite.contact)<1e-4f &&
+          length(assets.muzzle-pistolMuzzle)<1e-4f,"update shared/anatomy.hpp");
     check(assets.muzzle.x>.08f && assets.offset[disc+9].y>assets.offset[disc].y,"pistol rig");
 }
 

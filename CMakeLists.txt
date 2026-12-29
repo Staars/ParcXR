@@ -17,6 +17,10 @@ if(BUILD_TESTING)
     target_link_libraries(questxhr_sharks_test PRIVATE questxhr_game)
     add_test(NAME sharks COMMAND questxhr_sharks_test "${shark_pack}")
 
+    add_executable(questxhr_shark_level_test tests/shark_level.cpp)
+    target_link_libraries(questxhr_shark_level_test PRIVATE questxhr_game)
+    add_test(NAME shark_level COMMAND questxhr_shark_level_test)
+
     add_executable(questxhr_tests tests/mariencross.cpp)
     target_link_libraries(questxhr_tests PRIVATE questxhr_game)
     add_test(NAME mariencross COMMAND questxhr_tests

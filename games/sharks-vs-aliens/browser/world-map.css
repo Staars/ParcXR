@@ -86,3 +86,11 @@
   margin: 0 0 4px;
   border: none;
 }
+.atlas-info .atlas-play {
+  padding: 0 24px;
+  background: #69ebdb;
+  color: #041622;
+}
+.atlas-info .atlas-play[hidden] {
+  display: none;
+}
